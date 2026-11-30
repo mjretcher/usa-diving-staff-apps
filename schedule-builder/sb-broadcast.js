@@ -218,7 +218,7 @@ function bcastBreaks(ev) {
 // holds a percentage of it, counted in units, per broadcast. The percentage,
 // the unit and the standard rounds are meet settings, because they come from
 // the agreement and the agreement changes.
-const BCAST_INV_DEFAULTS = { sharePct: 25, unitSec: 30, menRounds: [2, 4], womenRounds: [2, 4] };
+const BCAST_INV_DEFAULTS = { sharePct: 25, unitSec: 15, menRounds: [2, 4], womenRounds: [2, 4] };
 const BCAST_STD_COMM_SEC = 90, BCAST_STD_HOUSE_SEC = 30;
 function bcastInv() { return Object.assign({}, BCAST_INV_DEFAULTS, (S.meet && S.meet.inventory) || {}); }
 function bcastInvOn() { return !(S.meet && S.meet.inventory && S.meet.inventory.on === false); }
@@ -266,17 +266,22 @@ function bcastInventoryOf(rows) {
   const unit = inv.unitSec, pct = Number(inv.sharePct) || 0;
   const total = br.reduce((a, r) => a + r.durSec, 0);
   const usad = br.reduce((a, r) => a + r.inv.usadSec, 0);
-  const target = total * pct / 100;
-  const whole = Math.abs(target / unit - Math.round(target / unit)) < 1e-6;
+  // The share is worked out in whole units, not seconds: count the units of
+  // commercial time, take the percentage, and round to the nearest unit (an
+  // exact half goes to the partner). 25% of 38 units is 9.5, so 9.
+  const units = Math.floor(total / unit);
+  const targetUnits = Math.ceil(units * pct / 100 - 0.5);
+  const target = targetUnits * unit;
+  const usadUnits = usad / unit;
+  const u = n => `${+(+n).toFixed(2)} unit${Math.abs(n) === 1 ? '' : 's'}`;
   const flags = [];
   br.filter(r => r.durSec % unit !== 0).forEach(r =>
     flags.push(`${r.breakLabel || r.label} at ${bclockShort(r.startSec)} is ${bmmss(r.durSec)}, which is not a multiple of ${unit} seconds.`));
   if (usad % unit !== 0) flags.push(`USA Diving's ${bmmss(usad)} is not a whole number of ${unit}-second units.`);
-  if (!whole) flags.push(`${pct}% of ${bmmss(total)} is ${bmmss(Math.round(target))}, which is not a whole number of ${unit}-second units. Change a commercial break length or the unit size.`);
-  const diff = Math.round(usad - target);
-  if (diff < 0) flags.push(`USA Diving has ${bmmss(usad)} of its ${bmmss(Math.round(target))}. ${bmmss(-diff)} still to assign.`);
-  if (diff > 0) flags.push(`USA Diving has ${bmmss(usad)}, which is ${bmmss(diff)} over its ${bmmss(Math.round(target))}.`);
-  return { total, usad, espn: total - usad, target, unit, pct, count: br.length, flags };
+  const diff = usad - target;
+  if (diff < 0) flags.push(`USA Diving has ${u(usadUnits)} of its ${u(targetUnits)}. ${u(-diff / unit)} (${bmmss(-diff)}) still to assign.`);
+  if (diff > 0) flags.push(`USA Diving has ${u(usadUnits)}, which is ${u(diff / unit)} (${bmmss(diff)}) over its ${u(targetUnits)}.`);
+  return { total, usad, espn: total - usad, target, unit, pct, units, targetUnits, usadUnits, count: br.length, flags };
 }
 function bcastInventory(sess) {
   if (!bcastOn(sess)) return null;
@@ -376,9 +381,9 @@ function renderBcastInvBox(sess, rows) {
   return `<div class="bc-inv">
     <div class="bc-inv-hd">Commercial time <span>this broadcast</span></div>
     ${t ? `<div class="bc-sum">
-      <div><span class="bc-sum-l">Commercial time</span><span class="bc-sum-v">${bmmss(t.total)} \u00b7 ${+(t.total / t.unit).toFixed(2)} units</span></div>
-      <div><span class="bc-sum-l">USA Diving ${t.pct}%</span><span class="bc-sum-v ${Math.round(t.usad - t.target) ? 'up' : ''}">${bmmss(t.usad)} of ${bmmss(Math.round(t.target))}</span></div>
-      <div><span class="bc-sum-l">ESPN</span><span class="bc-sum-v">${bmmss(t.espn)}</span></div>
+      <div><span class="bc-sum-l">Commercial time</span><span class="bc-sum-v">${t.units} units \u00b7 ${bmmss(t.total)}</span></div>
+      <div><span class="bc-sum-l">USA Diving ${t.pct}%</span><span class="bc-sum-v ${t.usad !== t.target ? 'up' : ''}">${+t.usadUnits.toFixed(2)} of ${t.targetUnits} units \u00b7 ${bmmss(t.usad)}</span></div>
+      <div><span class="bc-sum-l">ESPN ${100 - t.pct}%</span><span class="bc-sum-v">${+((t.total - t.usad) / t.unit).toFixed(2)} of ${t.units - t.targetUnits} units \u00b7 ${bmmss(t.espn)}</span></div>
     </div>` : `<span class="bc-hint">No break in this block is marked commercial yet. Mark them on the breaks below and under each event.</span>`}
     ${t ? t.flags.map(f => `<span class="bc-hint warn">${esc(f)}</span>`).join('') : ''}
     ${offStd.map(x => `<span class="bc-hint warn">${esc(evName(x.e))}: commercial breaks are after ${x.off.cur.length ? 'rounds ' + bcRoundList(x.off.cur) : 'no rounds'}; the standard is after rounds ${bcRoundList(x.off.std)}. <button type="button" class="bc-dp ghost" onclick="setBcastStdBreaks('${sess.id}','${x.e.id}')">Use the standard rounds</button></span>`).join('')}
@@ -390,7 +395,7 @@ function renderBcastInvBox(sess, rows) {
       <span>women</span><input class="ep-inp bc-inv-r" value="${inv.womenRounds.join(', ')}" aria-label="Women's commercial rounds" onchange="setBcastInv('womenRounds',this.value)"/>
       <button type="button" class="bc-dp ghost" onclick="setBcastInv('on',false)">Stop tracking for this meet</button>
     </div>
-    <span class="bc-hint">These four settings apply to every broadcast in this meet.</span>
+    <span class="bc-hint">The share is counted in whole units and rounded to the nearest one. These settings apply to every broadcast in this meet.</span>
   </div>`;
 }
 // The reset break after introductions is the same kind of thing, so it takes
@@ -1808,7 +1813,7 @@ function renderBcastSheet(timedSessions, opts) {
         <span class="bcs-day">${day ? esc(fullDate(day.date)) : ''}</span>
         <span class="bcs-win">${bclockShort(rows[0].startSec)} – ${bclockShort(rows[rows.length - 1].endSec)} · ${bsec(total)}</span>
       </div>
-      ${(() => { const iv = forCoaches ? null : bcastInventoryOf(rows); return iv ? `<div class="bcs-inv" style="font-size:9.5px;font-weight:600;margin:2px 0 4px">Commercial time ${bmmss(iv.total)} \u00b7 USA Diving ${bmmss(iv.usad)} (${iv.total ? Math.round(iv.usad / iv.total * 100) : 0}%) \u00b7 ESPN ${bmmss(iv.espn)}</div>` : ''; })()}
+      ${(() => { const iv = forCoaches ? null : bcastInventoryOf(rows); return iv ? `<div class="bcs-inv" style="font-size:9.5px;font-weight:600;margin:2px 0 4px">Commercial time ${iv.units} \u00d7 ${iv.unit}s units (${bmmss(iv.total)}) \u00b7 USA Diving ${+iv.usadUnits.toFixed(2)} units (${bmmss(iv.usad)}) \u00b7 ESPN ${+((iv.total - iv.usad) / iv.unit).toFixed(2)} units (${bmmss(iv.espn)})</div>` : ''; })()}
       <table class="bcs-tbl">
         <thead><tr><th>Time</th><th></th><th>Element</th><th>Per</th><th>Duration</th>${showCues ? '<th>PA announcement</th>' : ''}</tr></thead>
         <tbody>${body}</tbody>
