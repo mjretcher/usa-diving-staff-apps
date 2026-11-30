@@ -185,7 +185,7 @@ function bcastDiveOrder(evs) {
 // converted on the fly, and every write mirrors `min` back out so a schedule
 // saved here still reads correctly in an older cached copy of the app.
 const BCAST_BREAK_DEFAULT_SEC = 120;
-const BCAST_BREAK_PICKS = [0, 30, 60, 120, 180];   // None · 0:30 · 1:00 · 2:00 · 3:00
+const BCAST_BREAK_PICKS = [0, 30, 60, 90, 120, 180];   // None · 0:30 · 1:00 · 1:30 · 2:00 · 3:00
 const BCAST_BREAK_MAX_SEC = 3600;
 
 function brkSec(b, dflt) {
@@ -333,6 +333,15 @@ function bcastIntrosCoveredBy(sess) {
 }
 
 function bcastAwardsSec(c) { return clampSec(Number(c && c.awardsBreakSec) || 0); }
+// When the medals are held for the next block, this block still goes to a break
+// after the last dive and comes back for the flash interviews. Until it is set
+// on its own it takes the length and name already given to the awards break.
+function bcastFlashBreakSec(c) {
+  return clampSec(c && c.flashBreakSec != null ? (Number(c.flashBreakSec) || 0) : bcastAwardsSec(c));
+}
+function bcastFlashBreakName(c) {
+  return (c && (c.flashBreakName || c.awardsBreakName)) || 'Commercial break';
+}
 function bcastAwardsPos(c) {
   const p = c && c.awardsBreakPos;
   return BCAST_AWARDS_POS.includes(p) ? p : 'inPrep';
@@ -529,6 +538,7 @@ const PA_CUE_DEFAULTS = {
   flash: 'Please remain in your seats — we have flash interviews on the deck.',
   ceremonyPrep: 'Ladies and gentlemen, please direct your attention to the awards area.',
   awardsBreak: 'Stay with us — the awards presentation for the {event} is coming up next.',
+  flashBreak: 'Stay with us — flash interviews from the {event} are coming up next.',
   ceremony: 'Awards presentation — {event}. Please stand for the presentation of medals.',
   finish: 'That concludes this session. Thank you for joining us at the {meet}.',
 };
@@ -750,7 +760,12 @@ function bcastRows(sess) {
   });
 
   if (awardsToNext) {
-    // Interviews here; our own medals are read onto the next block's sheet.
+    // Break, then interviews here; our own medals are read onto the next block's sheet.
+    const fbSec = bcastFlashBreakSec(c);
+    if (fbSec > 0 && deferred.length) {
+      const fbName = bcastFlashBreakName(c);
+      push('break', 'flashBreak', fbName.toUpperCase(), fbSec, { breakLabel: fbName, flashBreak: true, evName: evLabel, evId: deferred[0].id });
+    }
     deferred.forEach(pushFlash);
     // NOTE: no session label here on purpose — see bcastHandoffLabel().
     push('handoff', 'awardsMoved', 'AWARDS HELD — CEREMONY RUNS AFTER THE NEXT BLOCK', 0, {
@@ -912,6 +927,10 @@ function renderBcastSessPanel(sess) {
   const std = evs.reduce((a, e) => a + calcEvDur(Object.assign({}, e, { bcast: null })).evMin, 0);
   const delta = Math.round(totalSec / 60 - std);
 
+  // Medals held for the next block: only the break and the interviews are left
+  // here, unless this block is also presenting medals handed to it.
+  const held = bcastDefersAwards(sess);
+  const heldOnly = held && !bcastAwardsSourceFor(sess);
   const num = (lbl, field, val, step, hint) => `<div class="bc-f"><label>${lbl}</label><input class="ep-inp" type="number" min="0" step="${step || 1}" value="${val}" onchange="setBcast('${sess.id}','${field}',this.value)"/>${hint ? `<span class="bc-hint">${hint}</span>` : ''}</div>`;
 
   return `<div class="bc-panel">
@@ -959,7 +978,7 @@ function renderBcastSessPanel(sess) {
       </div>
       ${c.introMode === 'withNext'
         ? (nxFinals.length
-          ? `<span class="bc-hint">All ${mine + theirs} finalists — ${esc(evs.concat(nxFinals).map(evName).join(' & '))} — walk out once here, about ${bmmss((mine + theirs) * Number(c.introSecPer || 0))} at ${c.introSecPer}s each. <strong>${esc(lbl)}</strong> skips its own introductions and that time moves here.</span>`
+          ? `<span class="bc-hint">All ${mine + theirs} finalists — ${esc(evs.concat(nxFinals).map(evName).join(' & '))} — walk out once here, about ${bmmss((mine + theirs) * Number(c.introSecPer || 0))} at ${c.introSecPer}s each. <strong>${esc(lbl)}</strong> skips its own introductions and that time moves here.</span>${(bcastHasFinal(sess) && c.awardsMode !== 'next') ? `<span class="bc-hint">Medals for this block are still presented here. <button type="button" class="bc-dp ghost" onclick="setBcast('${sess.id}','awardsMode','next')">Hold them until after ${esc(lbl)}</button></span>` : ''}`
           : `<span class="bc-hint warn">${nx ? `${esc(lbl)} has no finals in it, so there is nobody extra to introduce.` : "There is no block after this one on this day, so only this block's finalists are introduced."} This block introduces its own ${mine} finalists as normal.</span>`)
         : `<span class="bc-hint">${mine} finalists, about ${bmmss(mine * Number(c.introSecPer || 0))} at ${c.introSecPer}s each.${nxFinals.length ? ` ${esc(lbl)} introduces its own separately.` : ''}</span>`}`;
   })()}
@@ -1047,15 +1066,20 @@ function renderBcastSessPanel(sess) {
     if (!nx) return `<span class="bc-hint warn">There is no block after this one on this day, so the medals stay at the end of this session. Add a block after it, or move this one up, and they will follow it automatically.</span>`;
     const lbl = typeof sessLabelOf === 'function' ? sessLabelOf(nx, null) : 'the next block';
     const mins = Math.round((bcastAwardsRows(sess, (sess.events || []).filter(e => isBcastEv(sess, e)), 0).reduce((a, r) => a + r.durSec, 0)) / 60);
-    return `<span class="bc-hint">Flash interviews stay on the deck here. Prep, any awards break and the medals — about ${mins} min — move to the end of <strong>${esc(lbl)}</strong>${nx.isPractice ? ' (a training block)' : ''}, and the day reflows around both.</span>`;
+    return `<span class="bc-hint">Flash interviews stay on the deck here. Prep, any awards break and the medals — about ${mins} min — move to the end of <strong>${esc(lbl)}</strong>${nx.isPractice ? ' (a training block)' : ''}, and the day reflows around both.${bcastOn(nx) && bcastHasFinal(nx) ? ` ${esc(lbl)} has awards on at the end, for its own medals and these.` : ''}</span>${(c.introsOn !== false && c.introMode !== 'withNext' && !bcastIntrosCoveredBy(sess) && bcastFinalsOf(nx).length) ? `<span class="bc-hint">Each block still introduces its own finalists. <button type="button" class="bc-dp ghost" onclick="setBcast('${sess.id}','introMode','withNext')">Introduce both blocks here</button></span>` : ''}`;
   })()}
     </div>
 
     ${c.awardsMode === 'none' ? '' : `
+    ${held ? `<div class="bc-f wide"><label>Break before flash interviews</label>
+      <input class="fi" value="${esc(bcastFlashBreakName(c))}" onchange="setBcast('${sess.id}','flashBreakName',this.value)" aria-label="Name of the break" placeholder="Commercial break"/>
+      ${bcDurCtl(bcastFlashBreakSec(c), `setBcastFlashSec('${sess.id}',`, `setBcastFlashPart('${sess.id}',`)}
+      <span class="bc-hint">${bcastFlashBreakSec(c) === 0 ? 'Set to None. The flash interviews follow the last dive directly.' : 'Last dive, this break, then flash interviews with the winners. The medals wait for the next block.'}</span>
+    </div>` : ''}
     <div class="bc-grid">
       ${num('Flash interviews (min)', 'flashMin', c.flashMin, 1)}
-      ${num('Ceremony prep (min)', 'ceremonyPrepMin', c.ceremonyPrepMin, 1)}
-      ${num('Ceremony (min)', 'ceremonyMin', c.ceremonyMin, 1)}
+      ${heldOnly ? '' : num('Ceremony prep (min)', 'ceremonyPrepMin', c.ceremonyPrepMin, 1)}
+      ${heldOnly ? '' : num('Ceremony (min)', 'ceremonyMin', c.ceremonyMin, 1)}
     </div>
 
     ${(() => {
@@ -1069,7 +1093,7 @@ function renderBcastSessPanel(sess) {
       ${n > 1 ? `All ${n} ceremonies share <strong>one</strong> ceremony prep and <strong>one</strong> break — the settings on this panel.` : 'Prep and the break come from the settings on this panel.'}<em>Prep, break and ceremony lengths for those medals are set here, not in ${esc(lbl)}.</em></span></div>`;
   })()}
 
-    <div class="bc-f wide"><label>Break around the awards <span class="bc-opt">optional</span></label>
+    ${heldOnly ? '' : `<div class="bc-f wide"><label>Break around the awards <span class="bc-opt">optional</span></label>
       <input class="fi" value="${esc(c.awardsBreakName || 'Commercial break')}" onchange="setBcast('${sess.id}','awardsBreakName',this.value)" aria-label="Name of the break" placeholder="Commercial break"/>
       ${bcDurCtl(bcastAwardsSec(c), `setBcastAwardsSec('${sess.id}',`, `setBcastAwardsPart('${sess.id}',`)}
       ${(() => {
@@ -1087,7 +1111,7 @@ function renderBcastSessPanel(sess) {
         ${over ? `<span class="bc-hint warn">${prepSec ? `The break is longer than the ${bmmss(prepSec)} ceremony-prep window, so the window is used up and the show still gets ${bmmss(aSec - prepSec)} longer.` : 'There is no ceremony-prep time to absorb this, so the break adds to the length of the show.'}</span>` : ''}
         ${c.awardsMode === 'after' ? `<span class="bc-hint">Awards run after each event, so this break runs before each ceremony.</span>` : ''}
       </div>`;
-  })()}</div>
+  })()}</div>`}
     `}
     `}
 
@@ -1155,6 +1179,43 @@ function renderBcastEvPanel(sess, ev) {
 }
 
 // ── STATE SETTERS ─────────────────────────────────────────────────────
+// Does a medal ceremony actually run inside this block? Its own, unless they
+// are held for the next block, plus any handed to it by the block before.
+function bcastCeremonyHere(sess) {
+  if (!bcastOn(sess) || bcastCfg(sess).awardsMode === 'none') return false;
+  const inc = bcastAwardsSourceFor(sess);
+  if (inc && bcastFinalsOf(inc).some(e => e.round === 'Final')) return true;
+  return bcastHasFinal(sess) && !bcastDefersAwards(sess);
+}
+// One choice on the broadcast panel settles everything it implies. The block's
+// own intro minutes come off, because the run-of-show times the walk-out. Medals
+// held for the next block switch that block's awards on at the end, so they are
+// never handed to a block that has awards off. Introductions shared with the
+// next block take that block's intro minutes off as well.
+function bcastKeepInStep(sess, field, value) {
+  if (field === 'introsOn' || field === 'introMode' || (field === 'on' && value === true)) sess.introMinutes = 0;
+  if (field === 'introMode' && value === 'withNext') {
+    const nx = bcastIntrosCoverNext(sess);
+    if (nx) nx.introMinutes = 0;
+  }
+  if (field === 'awardsMode' && value === 'next') {
+    const nx = bcastNextBlockOf(sess);
+    if (nx && nx.bcast && nx.bcast.on && (nx.bcast.awardsMode === 'none' || nx.bcast.awardsMode === 'after')) nx.bcast.awardsMode = 'end';
+  }
+}
+// Both halves of running two blocks as one show, in one click.
+function setBcastOneShow(sessId) {
+  upd(s => {
+    const sess = s.sessions.find(x => x.id === sessId); if (!sess) return;
+    if (!sess.bcast) sess.bcast = Object.assign({}, BCAST_DEFAULTS);
+    sess.bcast.introsOn = true;
+    sess.bcast.introMode = 'withNext';
+    sess.bcast.awardsMode = 'next';
+    bcastKeepInStep(sess, 'introMode', 'withNext');
+    bcastKeepInStep(sess, 'awardsMode', 'next');
+    cascadeSession(s, sess.id);
+  });
+}
 const BCAST_NUM_FIELDS = ['boardsCloseMin', 'introSecPer', 'introFlatMin', 'resetMin', 'resetSplitAfter', 'flashMin', 'ceremonyPrepMin', 'ceremonyMin'];
 function setBcast(sessId, field, value) {
   upd(s => {
@@ -1164,6 +1225,7 @@ function setBcast(sessId, field, value) {
     // resetMin and resetSec are two views of one number — keep them in step.
     if (field === 'resetMin') sess.bcast.resetSec = clampSec(Number(value) * 60);
     if (field === 'resetSec') { sess.bcast.resetSec = clampSec(value); sess.bcast.resetMin = sess.bcast.resetSec / 60; }
+    bcastKeepInStep(sess, field, value);
     if (field === 'on' && value === true) {
       // Seed sensible broadcast values on every eligible event the first time on.
       (sess.events || []).forEach(ev => {
@@ -1244,6 +1306,14 @@ function setBcastResetSec(sessId, sec) {
     cascadeSession(s, sess.id);
   });
 }
+function setBcastFlashSec(sessId, sec) { setBcast(sessId, 'flashBreakSec', clampSec(sec)); }
+function setBcastFlashPart(sessId, part, value) {
+  const sess = S.sessions.find(x => x.id === sessId); if (!sess) return;
+  const now = bcastFlashBreakSec(bcastCfg(sess));
+  const m = part === 'm' ? (Number(value) || 0) : Math.floor(now / 60);
+  const x = part === 's' ? (Number(value) || 0) : now % 60;
+  setBcast(sessId, 'flashBreakSec', clampSec(m * 60 + x));
+}
 function setBcastAwardsSec(sessId, sec) {
   upd(s => {
     const sess = s.sessions.find(x => x.id === sessId); if (!sess) return;
@@ -1290,7 +1360,7 @@ function resetPaCues() {
 // runs, so nothing has to be retyped.
 const BCAST_SHOW_KEYS = ['boardsCloseMin', 'introsOn', 'introSecPer', 'introFlatMin', 'resetSec', 'resetMin',
   'resetName', 'resetPos', 'resetSplitAfter', 'introMode', 'interleave', 'awardsMode', 'flashMin', 'ceremonyPrepMin', 'ceremonyMin',
-  'awardsBreakSec', 'awardsBreakName', 'awardsBreakPos'];
+  'awardsBreakSec', 'awardsBreakName', 'awardsBreakPos', 'flashBreakSec', 'flashBreakName'];
 
 // Every final in the meet, in running order.
 function bcastAllFinals() {
@@ -1456,6 +1526,7 @@ const PA_CUE_LABELS = {
   flash: ['Flash interviews', 'Read after the final dive.'],
   ceremonyPrep: ['Ceremony prep', 'Read while the awards area is set.'],
   awardsBreak: ['Break around the awards', 'Only used when an awards break is set.'],
+  flashBreak: ['Break before flash interviews', 'Only used when the medals are held for the next block.'],
   ceremony: ['Awards ceremony', 'Read to open the medal presentation.'],
   finish: ['End of session', 'Read to close the session.'],
 };

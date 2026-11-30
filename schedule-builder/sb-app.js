@@ -1803,6 +1803,19 @@ function noteField(sess){
   </div>`;
 }
 
+// On a block running on the broadcast clock, introductions and medals are timed
+// by the run-of-show, so the block's own intro minutes and awards switch follow it.
+function sessOnAir(sess){return typeof bcastOn==='function'&&bcastOn(sess)}
+function sessAwardsOn(sess){return sessOnAir(sess)?bcastCeremonyHere(sess):Boolean(sess.awardsEnabled)}
+function renderOnAirAwardsRow(sess){
+  const c=bcastCfg(sess);
+  const here=bcastCeremonyHere(sess);
+  const held=bcastDefersAwards(sess);
+  const can=bcastHasFinal(sess)||Boolean(bcastAwardsSourceFor(sess));
+  const txt=here?(held?'On \u2014 for the block before':'On'):(held?'After the next block':'Off');
+  const next=c.awardsMode==='none'?'end':'none';
+  return `<div class="fg"><label class="fl">Awards ceremony</label><div class="chiprow"><button class="chip ${here?'on-r':''}" ${can?`onclick="setBcast('${sess.id}','awardsMode','${next}')"`:'disabled'}>${txt}</button></div><span class="bc-hint">${can?'Follows the Awards setting under Broadcast timing below.':'No final in this block, so no ceremony.'}</span></div>`;
+}
 function updSess(id,field,value){
   upd(s=>{
     const sess=s.sessions.find(x=>x.id===id);if(!sess)return;
@@ -3547,7 +3560,7 @@ function buildHandoutDayHTML(day,timed,os){
     const evs=(t.events||[]).map(ev=>`<div class="hd-ev"><span>${esc(evName(ev))}</span><span class="hd-ev-time">${f12(ev.eventStartMinutes)}</span></div>`).join('');
     const wu=os.showWarmup!==false?`<div class="hd-wu">Warm-up ${f12(t.warmupStartMinutes)} – ${f12(t.warmupEndMinutes)}</div>`:'';
     const cnote=sessNoteFor(sess,os);
-    return`<tr><td class="hd-time">${f12(t.eventStartMinutes)}<span class="hd-time-end">– ${f12(t.sessionEndMinutes)}</span></td><td><div class="hd-name">Session ${n}${handoutAlongTag(sess,timed)}${sess.awardsEnabled?' <span class="hd-awards">+ Awards</span>':''}</div>${cnote?`<div class="hd-note">${esc(cnote)}</div>`:''}${wu}${evs}</td></tr>`;
+    return`<tr><td class="hd-time">${f12(t.eventStartMinutes)}<span class="hd-time-end">– ${f12(t.sessionEndMinutes)}</span></td><td><div class="hd-name">Session ${n}${handoutAlongTag(sess,timed)}${sessAwardsOn(sess)?' <span class="hd-awards">+ Awards</span>':''}</div>${cnote?`<div class="hd-note">${esc(cnote)}</div>`:''}${wu}${evs}</td></tr>`;
   }).join('');
   const pc=poolCloseAfterLast(day.id);
   const closeRow=pc?`<tr class="hd-close"><td class="hd-time">${f12(pc.end)}</td><td><div class="hd-name">Pool closes</div><div class="hd-close-note">After the last event</div></td></tr>`:'';
@@ -3891,7 +3904,7 @@ async function exportMeetExcel(){
         (t.flightTimes||[]).forEach(f=>aoa.push([f12(f.startMinutes),f12(f.endMinutes),'','  '+f.name,fdur(f.endMinutes-f.startMinutes),'']));
       }else{
         const n=getSessNum(sess,timed);
-        aoa.push([f12(t.eventStartMinutes),f12(t.sessionEndMinutes),`Session ${n}${sess.awardsEnabled?' (+ Awards)':''}`,os.showWarmup!==false?`Warm-up ${f12(t.warmupStartMinutes)}–${f12(t.warmupEndMinutes)}`:'',fdur(t.sessionEndMinutes-t.warmupStartMinutes),sessNoteFor(sess,os)]);
+        aoa.push([f12(t.eventStartMinutes),f12(t.sessionEndMinutes),`Session ${n}${sessAwardsOn(sess)?' (+ Awards)':''}`,os.showWarmup!==false?`Warm-up ${f12(t.warmupStartMinutes)}–${f12(t.warmupEndMinutes)}`:'',fdur(t.sessionEndMinutes-t.warmupStartMinutes),sessNoteFor(sess,os)]);
         (t.events||[]).forEach(ev=>aoa.push([f12(ev.eventStartMinutes),'','','  '+evName(ev)+(entryValue(ev)?` — ${entryValue(ev)} divers`:''),'','']));
       }
     });
@@ -4299,10 +4312,10 @@ function renderEditComp(sess,t,timed,intro,buf,cat,sessUsed){
         <input class="fi wu-hotinp" type="number" min="0" step="5" value="${sess.warmupMinutes||55}" onchange="updSess('${sess.id}','warmupMinutes',this.value)"/>
       </div></div>
     </div>
-    <div class="fg"><label class="fl">Intro / ceremony before events</label><div class="chiprow">${introChips}<button class="chip" onclick="askPrompt({title:'Intro / parade (min)',message:'Minutes for intro before the first event.',inputType:'number',defaultValue:sess.introMinutes||0,confirmText:'Set',onConfirm:(v)=>{if(v!=='')updSess('${sess.id}','introMinutes',Number(v)||0)}})">Custom</button></div></div>
+    ${sessOnAir(sess)?`<div class="fg"><label class="fl">Intro / ceremony before events</label><div class="chiprow"><button class="chip on" disabled>Off</button></div><span class="bc-hint">Introductions for this block are set under Broadcast timing below.</span></div>`:`<div class="fg"><label class="fl">Intro / ceremony before events</label><div class="chiprow">${introChips}<button class="chip" onclick="askPrompt({title:'Intro / parade (min)',message:'Minutes for intro before the first event.',inputType:'number',defaultValue:sess.introMinutes||0,confirmText:'Set',onConfirm:(v)=>{if(v!=='')updSess('${sess.id}','introMinutes',Number(v)||0)}})">Custom</button></div></div>`}
     <div class="fg"><label class="fl">Buffer after session</label><div class="chiprow">${bufChips}<button class="chip" onclick="askPrompt({title:'Buffer after session (min)',message:'Minutes before the next session starts.',inputType:'number',defaultValue:sess.bufferMinutes||0,confirmText:'Set',onConfirm:(v)=>{if(v!=='')setBuffer('${sess.id}',Number(v)||0)}})">Custom</button></div></div>
     ${renderParallelBox(sess)}
-    <div class="fg"><label class="fl">Awards ceremony (+15 min)</label><div class="chiprow"><button class="chip ${sess.awardsEnabled?'on-r':''}" onclick="updSess('${sess.id}','awardsEnabled',${!sess.awardsEnabled})">${sess.awardsEnabled?'On — adds 15 min':'Off'}</button></div></div>
+    ${sessOnAir(sess)?renderOnAirAwardsRow(sess):`<div class="fg"><label class="fl">Awards ceremony (+15 min)</label><div class="chiprow"><button class="chip ${sess.awardsEnabled?'on-r':''}" onclick="updSess('${sess.id}','awardsEnabled',${!sess.awardsEnabled})">${sess.awardsEnabled?'On — adds 15 min':'Off'}</button></div></div>`}
     <div class="fg"><label class="fl">Part of <span style="font-weight:400;color:var(--tx3);text-transform:none;letter-spacing:0">(tap to toggle — pick more than one if this block serves multiple events)</span></label><div class="chiprow"><button class="chip ${!sessTags(sess).length?'on':''}" onclick="clearSessTags('${sess.id}')" title="Shared — appears in every event's schedule">Shared</button>${EVENT_TAGS.map(t=>`<button class="chip ${sessTags(sess).includes(t.k)?'on':''}" onclick="toggleSessTag('${sess.id}','${t.k}')">${t.l}</button>`).join('')}</div></div>
     ${typeof renderBcastSessPanel==='function'?renderBcastSessPanel(sess):''}
     ${typeof renderAnnSessPanel==='function'?renderAnnSessPanel(sess):''}
@@ -5275,7 +5288,7 @@ function renderPresentation(timed){
       :(t.events||[]).map(ev=>esc(evName(ev))).join('  ·  ');
     return`<div class="pr-row ${isPrac?'prac':''}">
       <div class="pr-time">${f12(isPrac?t.warmupStartMinutes:t.eventStartMinutes)}<span class="pr-end">– ${f12(t.sessionEndMinutes)}</span></div>
-      <div class="pr-body"><div class="pr-name">${esc(name)}${isParallel(sess)?' <span class="pr-along">SAME TIME</span>':''}${sess.awardsEnabled?' <span class="pr-awards">+ AWARDS</span>':''}</div>${detail?`<div class="pr-detail">${detail}</div>`:''}</div>
+      <div class="pr-body"><div class="pr-name">${esc(name)}${isParallel(sess)?' <span class="pr-along">SAME TIME</span>':''}${sessAwardsOn(sess)?' <span class="pr-awards">+ AWARDS</span>':''}</div>${detail?`<div class="pr-detail">${detail}</div>`:''}</div>
     </div>`;
   }).join('');
   return`<div class="present">
@@ -6961,7 +6974,7 @@ async function exportOpsTimeline(){
         ft.forEach(f=>dataRow(['','Flight','↳ '+f.name,'','','','','',mins(f.durationMinutes),f12(f.startMinutes),f12(f.endMinutes),'','','',f12(f.startMinutes),f12(f.endMinutes)],bg,{15:cyan,16:cyan}));
         return;
       }
-      const intro=Number(sess.introMinutes||0);
+      const intro=sessOnAir(sess)?0:Number(sess.introMinutes||0);
       if(intro>0)dataRow(['','Intro','Introductions','','','','','',mins(intro),'','',Number(sess.warmupMinutes||0),f12(t.warmupStartMinutes),f12(t.warmupEndMinutes),f12(t.warmupStartMinutes-intro),f12(t.warmupStartMinutes)],bg,{15:cyan,16:cyan});
       (t.events||[]).forEach(ev=>{
         const dur=calcEvDur(ev);const split=ev.manualSplit&&!isPlatform(ev.apparatus);
@@ -7039,7 +7052,7 @@ function exportOpsTimelineLegacy(){
         ft.forEach(f=>{rows+=`<tr style="background:${bg}">${td('')}${td('Flight')}${tdL('↳ '+f.name)}${td('')}${td('')}${td('')}${td('')}${td('')}${td(fd1(f.durationMinutes))}${td(f12(f.startMinutes))}${td(f12(f.endMinutes))}${td('')}${td('')}${td('')}${td(f12(f.startMinutes),`background:${C};color:${W}`)}${td(f12(f.endMinutes),`background:${C};color:${W}`)}</tr>`});
         return;
       }
-      const intro=Number(sess.introMinutes||0);
+      const intro=sessOnAir(sess)?0:Number(sess.introMinutes||0);
       if(intro>0)rows+=`<tr style="background:${bg}">${td('')}${td('Intro')}${tdL('Introductions')}${td('')}${td('')}${td('')}${td('')}${td('')}${td(fd1(intro))}${td('')}${td('')}${td(sess.warmupMinutes||0)}${td(f12(t.warmupStartMinutes))}${td(f12(t.warmupEndMinutes))}${td(f12(t.warmupStartMinutes-intro),`background:${C};color:${W}`)}${td(f12(t.warmupStartMinutes),`background:${C};color:${W}`)}</tr>`;
       (t.events||[]).forEach(ev=>{const dur=calcEvDur(ev);const split=ev.manualSplit&&!isPlatform(ev.apparatus);const rBg=ev.round==='Final'?'#FEF2F2':ev.round==='Prelim'?'#F0FDF4':'#EEF3FD';rows+=`<tr style="background:${bg}">${td('')}${td(evRound(ev),`background:${rBg};font-weight:700;font-size:10px`)}${tdL(evName(ev)+(split?' (Split)':''))}${td(split?'Split':'')}${tdL(split?splitPanelRot(ev):'')}${td(ev.numberOfDives||ev.defaultDives||0,`background:${G};font-weight:700`)}${td(ev.numberOfDivers||0,`background:${G};font-weight:700`)}${td(ev.secondsPerDive||ev.defaultSpd||0,`background:${G};font-weight:700`)}${td(fd1(dur.evMin))}${td('')}${td('')}${td(sess.warmupMinutes||0,'font-weight:700')}${td(f12(t.warmupStartMinutes),'font-weight:700')}${td(f12(t.warmupEndMinutes),'font-weight:700')}${td(f12(ev.eventStartMinutes),`font-weight:700;background:${C};color:${W}`)}${td(f12(ev.eventEndMinutes),`font-weight:700;background:${C};color:${W}`)}</tr>`});
     });

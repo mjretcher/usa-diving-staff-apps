@@ -1967,7 +1967,7 @@ function renderOpenScript(sess) {
                 <td class="ans-tcl">${tev.eventStartMinutes != null ? esc(f12(tev.eventStartMinutes)) : ''}</td></tr>`;
   }).join('')}</tbody>
           </table>
-          ${sess.awardsEnabled ? cueBlock('AWARDS IN THIS SESSION', 'An awards presentation is scheduled in this block — hold the closing line until meet operations confirms the ceremony order.') : ''}
+          ${(typeof sessAwardsOn==='function'?sessAwardsOn(sess):sess.awardsEnabled) ? cueBlock('AWARDS IN THIS SESSION', 'An awards presentation is scheduled in this block — hold the closing line until meet operations confirms the ceremony order.') : ''}
         </section>
 
         ${String(c.notes || '').trim() ? `<section class="ans-sec">
