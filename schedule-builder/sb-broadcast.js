@@ -381,7 +381,7 @@ function renderBcastInvBox(sess, rows) {
       <div><span class="bc-sum-l">ESPN</span><span class="bc-sum-v">${bmmss(t.espn)}</span></div>
     </div>` : `<span class="bc-hint">No break in this block is marked commercial yet. Mark them on the breaks below and under each event.</span>`}
     ${t ? t.flags.map(f => `<span class="bc-hint warn">${esc(f)}</span>`).join('') : ''}
-    ${offStd.map(x => `<span class="bc-hint warn">${esc(evName(x.e))}: commercial breaks are after ${x.off.cur.length ? 'rounds ' + x.bcRoundList(off.cur) : 'no rounds'}; the standard is after rounds ${x.bcRoundList(off.std)}. <button type="button" class="bc-dp ghost" onclick="setBcastStdBreaks('${sess.id}','${x.e.id}')">Use the standard rounds</button></span>`).join('')}
+    ${offStd.map(x => `<span class="bc-hint warn">${esc(evName(x.e))}: commercial breaks are after ${x.off.cur.length ? 'rounds ' + bcRoundList(x.off.cur) : 'no rounds'}; the standard is after rounds ${bcRoundList(x.off.std)}. <button type="button" class="bc-dp ghost" onclick="setBcastStdBreaks('${sess.id}','${x.e.id}')">Use the standard rounds</button></span>`).join('')}
     <div class="bc-inv-set">
       <span>USA Diving share</span><input class="ep-inp bc-dur-i" type="number" min="0" max="100" step="1" value="${inv.sharePct}" aria-label="USA Diving share percent" onchange="setBcastInv('sharePct',this.value)"/><span>%</span>
       <span class="bc-br-inv-sep"></span><span>Units</span>
