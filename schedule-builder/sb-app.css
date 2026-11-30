@@ -2291,3 +2291,17 @@ html[data-theme="deck"] .pl-row.sel .pl-sticky{background:#12283A}
 .sp-tbl th:first-child,.sp-tbl td:first-child{text-align:left}
 .sp-tbl thead tr:first-child th{border-bottom:0;padding-bottom:0}
 .sp-diff{font-weight:700;color:#92400E;background:#FFFBEB}
+
+/* Commercial time: break switches and the per-broadcast tally */
+.bc-br-inv{display:flex;align-items:center;gap:4px;flex-wrap:wrap;width:100%;padding-left:103px}
+.bc-f .bc-br-inv{padding-left:0;margin-top:6px}
+.bc-br-inv-sep{width:1px;height:16px;background:var(--bd);margin:0 5px}
+.bc-br-inv-split{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;color:var(--tx3);margin-left:6px}
+.bc-inv{border:1px solid var(--bd);border-radius:var(--r);padding:10px 12px;margin-bottom:12px;display:flex;flex-direction:column;gap:6px}
+.bc-inv.off{flex-direction:row;align-items:center;gap:8px}
+.bc-inv .bc-sum{margin-bottom:0}
+.bc-inv-hd{font-size:10px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--tx2)}
+.bc-inv-hd span{font-weight:500;text-transform:none;letter-spacing:0;color:var(--tx3);margin-left:4px}
+.bc-inv-set{display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:10.5px;color:var(--tx3)}
+.bc-inv-r{width:58px;text-align:center}
+@media (max-width:640px){.bc-br-inv{padding-left:0}}

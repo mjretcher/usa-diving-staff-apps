@@ -1009,6 +1009,8 @@ function detectConflicts(){
     const stack=sessions.filter(s=>!isParallel(s));
     const dayLabel=shortDate(day.date);
     const openM=Number(day.openMinutes||420),closeM=Number(day.closeMinutes||1200);
+    // Commercial time on broadcast blocks: the share, the units and the standard rounds.
+    if(typeof bcastInvIssues==='function')sessions.forEach(x=>bcastInvIssues(x).forEach(m=>issues.push({sev:'warn',title:m.title,detail:`${sessLabelOf(x,timed)}: ${m.detail}`,loc:dayLabel,fixSessId:x.id,dayId:day.id,fixHint:'edit'})));
     // Blocks running at the same time: listed for visibility, plus a real warning
     // if one runs past the block it is supposed to be sharing the facility with.
     sessions.filter(s=>isParallel(s)).forEach(p=>{

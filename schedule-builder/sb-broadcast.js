@@ -207,9 +207,191 @@ function bcastBreaks(ev) {
   for (let i = 0; i < n; i++) {
     const b = cur[i] || {};
     const sec = brkSec(b, BCAST_BREAK_DEFAULT_SEC);
-    out.push({ name: b.name != null ? b.name : 'Break', sec, min: sec / 60 });
+    out.push(brkCarry({ name: b.name != null ? b.name : 'Break', sec, min: sec / 60 }, b));
   }
   return out;
+}
+
+// ── COMMERCIAL INVENTORY ──────────────────────────────────────────────
+// A break is either commercial time or stays in-house (leaderboard, score
+// graphics). Commercial time is shared with the broadcast partner: USA Diving
+// holds a percentage of it, counted in units, per broadcast. The percentage,
+// the unit and the standard rounds are meet settings, because they come from
+// the agreement and the agreement changes.
+const BCAST_INV_DEFAULTS = { sharePct: 25, unitSec: 30, menRounds: [2, 4], womenRounds: [2, 4] };
+const BCAST_STD_COMM_SEC = 90, BCAST_STD_HOUSE_SEC = 30;
+function bcastInv() { return Object.assign({}, BCAST_INV_DEFAULTS, (S.meet && S.meet.inventory) || {}); }
+function bcastInvOn() { return !(S.meet && S.meet.inventory && S.meet.inventory.on === false); }
+function setBcastInv(field, value) {
+  upd(s => {
+    if (!s.meet.inventory) s.meet.inventory = {};
+    if (field === 'sharePct') value = Math.min(100, Math.max(0, Number(value) || 0));
+    if (field === 'unitSec') value = Number(value) === 15 ? 15 : 30;
+    if (field === 'menRounds' || field === 'womenRounds') {
+      value = String(value).split(/[^0-9]+/).map(Number).filter(n => n >= 1 && n <= 20);
+      value = Array.from(new Set(value)).sort((a, b) => a - b);
+    }
+    s.meet.inventory[field] = value;
+  });
+}
+// Extra fields ride along whenever a break is rebuilt, so tagging one is never
+// undone by changing its length.
+function brkCarry(out, b) {
+  if (b && (b.comm === true || b.comm === false)) out.comm = b.comm;
+  if (b && b.own) out.own = b.own;
+  if (b && b.usadSec != null) out.usadSec = b.usadSec;
+  return out;
+}
+// Breaks saved before this existed are read from their name, so a schedule that
+// already says "Commercial Break - USAD" is counted without being retagged.
+function brkTag(name, o, sec) {
+  o = o || {};
+  sec = Math.max(0, Number(sec) || 0);
+  const nm = String(name || '');
+  const comm = sec > 0 && ((o.comm === true || o.comm === false) ? o.comm : /commercial/i.test(nm));
+  const own = (o.own === 'usad' || o.own === 'espn' || o.own === 'split') ? o.own
+    : (/usad|usa diving/i.test(nm) ? 'usad' : 'espn');
+  const usadSec = !comm ? 0 : own === 'usad' ? sec : own === 'split' ? Math.min(sec, Math.max(0, Math.round(Number(o.usadSec) || 0))) : 0;
+  return { comm, own, usadSec };
+}
+function bcastSessBrkTag(c, pfx, name, sec) {
+  return brkTag(name, { comm: c[pfx + 'Comm'], own: c[pfx + 'Own'], usadSec: c[pfx + 'UsadSec'] }, sec);
+}
+// The tally for one broadcast, read off its run-of-show rows.
+function bcastInventoryOf(rows) {
+  if (!bcastInvOn()) return null;
+  const br = (rows || []).filter(r => r.inv && r.inv.comm && r.durSec > 0);
+  if (!br.length) return null;
+  const inv = bcastInv();
+  const unit = inv.unitSec, pct = Number(inv.sharePct) || 0;
+  const total = br.reduce((a, r) => a + r.durSec, 0);
+  const usad = br.reduce((a, r) => a + r.inv.usadSec, 0);
+  const target = total * pct / 100;
+  const whole = Math.abs(target / unit - Math.round(target / unit)) < 1e-6;
+  const flags = [];
+  br.filter(r => r.durSec % unit !== 0).forEach(r =>
+    flags.push(`${r.breakLabel || r.label} at ${bclockShort(r.startSec)} is ${bmmss(r.durSec)}, which is not a multiple of ${unit} seconds.`));
+  if (usad % unit !== 0) flags.push(`USA Diving's ${bmmss(usad)} is not a whole number of ${unit}-second units.`);
+  if (!whole) flags.push(`${pct}% of ${bmmss(total)} is ${bmmss(Math.round(target))}, which is not a whole number of ${unit}-second units. Change a commercial break length or the unit size.`);
+  const diff = Math.round(usad - target);
+  if (diff < 0) flags.push(`USA Diving has ${bmmss(usad)} of its ${bmmss(Math.round(target))}. ${bmmss(-diff)} still to assign.`);
+  if (diff > 0) flags.push(`USA Diving has ${bmmss(usad)}, which is ${bmmss(diff)} over its ${bmmss(Math.round(target))}.`);
+  return { total, usad, espn: total - usad, target, unit, pct, count: br.length, flags };
+}
+function bcastInventory(sess) {
+  if (!bcastOn(sess)) return null;
+  const t = sess.timing || calcSessTiming(sess);
+  return bcastInventoryOf(t && t.bcastRows);
+}
+// Standard commercial rounds for a senior individual final, by gender.
+function bcastStdRounds(ev) {
+  if (!ev || ev.round !== 'Final') return null;
+  if (!/^senior/i.test(ev.level || '') || /synchro/i.test((ev.level || '') + ' ' + (ev.style || ''))) return null;
+  const inv = bcastInv(), n = bcastDives(ev);
+  const pick = /^(men|boys)$/i.test(ev.gender || '') ? inv.menRounds : /^(women|girls)$/i.test(ev.gender || '') ? inv.womenRounds : null;
+  return Array.isArray(pick) ? pick.filter(r => r >= 1 && r < n) : null;
+}
+function bcastCommRounds(ev) {
+  const br = bcastBreaks(ev), n = bcastDives(ev), out = [];
+  for (let i = 0; i < n - 1; i++) if (brkTag(br[i].name, br[i], brkSec(br[i], 0)).comm) out.push(i + 1);
+  return out;
+}
+function bcRoundList(a) { return a.length < 3 ? a.join(' and ') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]; }
+function bcastOffStandard(ev) {
+  const std = bcastStdRounds(ev);
+  if (!bcastInvOn() || !std || !std.length) return null;
+  const cur = bcastCommRounds(ev);
+  return cur.join(',') === std.join(',') ? null : { std, cur };
+}
+function bcastStdBreaks(ev) {
+  const std = bcastStdRounds(ev);
+  if (!bcastInvOn() || !std || !std.length) return null;
+  const n = bcastDives(ev);
+  return Array.from({ length: n }, (_, i) => {
+    if (i === n - 1) return { name: 'Break', sec: BCAST_BREAK_DEFAULT_SEC, min: BCAST_BREAK_DEFAULT_SEC / 60 };
+    return std.includes(i + 1)
+      ? { name: 'Commercial break', sec: BCAST_STD_COMM_SEC, min: BCAST_STD_COMM_SEC / 60, comm: true }
+      : { name: 'Break', sec: BCAST_STD_HOUSE_SEC, min: BCAST_STD_HOUSE_SEC / 60, comm: false };
+  });
+}
+// Moves an existing final onto the standard rounds without touching the breaks
+// that are already right.
+function setBcastStdBreaks(sessId, evId) {
+  upd(s => {
+    const sess = s.sessions.find(x => x.id === sessId); if (!sess) return;
+    const ev = sess.events.find(e => e.id === evId); if (!ev) return;
+    const std = bcastStdRounds(ev); if (!std) return;
+    if (!ev.bcast) ev.bcast = {};
+    const cur = bcastBreaks(ev), n = bcastDives(ev);
+    for (let i = 0; i < n - 1; i++) {
+      const b = cur[i], was = brkTag(b.name, b, brkSec(b, 0)).comm;
+      if (std.includes(i + 1)) {
+        if (!was) { b.sec = BCAST_STD_COMM_SEC; b.min = b.sec / 60; if (!/commercial/i.test(b.name || '')) b.name = 'Commercial break'; }
+        b.comm = true;
+      } else {
+        if (was) { b.sec = BCAST_STD_HOUSE_SEC; b.min = b.sec / 60; if (/commercial/i.test(b.name || '')) b.name = 'Break'; }
+        b.comm = false;
+      }
+    }
+    ev.bcast.breaks = cur;
+    cascadeSession(s, sess.id);
+  });
+}
+const BCAST_OWN_LABEL = { espn: 'ESPN', usad: 'USA Diving', split: 'Split' };
+function brkOwnText(r) {
+  if (!r || !r.inv) return '';
+  if (!r.inv.comm) return 'In-house';
+  if (r.inv.own === 'split') return `Commercial \u00b7 USA Diving ${bmmss(r.inv.usadSec)}, ESPN ${bmmss(r.durSec - r.inv.usadSec)}`;
+  return 'Commercial \u00b7 ' + BCAST_OWN_LABEL[r.inv.own];
+}
+// The two switches under a break: what kind it is and, if commercial, whose.
+function bcInvCtl(tag, sec, call) {
+  if (!bcastInvOn() || !(sec > 0)) return '';
+  const b = (on, js, l) => `<button type="button" class="bc-dp ${on ? 'on' : ''}" onclick="${js}">${l}</button>`;
+  return `<div class="bc-br-inv">
+    ${b(!tag.comm, call('comm', 'false'), 'In-house')}${b(tag.comm, call('comm', 'true'), 'Commercial')}
+    ${tag.comm ? `<span class="bc-br-inv-sep"></span>${['espn', 'usad', 'split'].map(k => b(tag.own === k, call('own', `'${k}'`), BCAST_OWN_LABEL[k])).join('')}` : ''}
+    ${tag.comm && tag.own === 'split' ? `<span class="bc-br-inv-split">USA Diving <input class="ep-inp bc-dur-i" type="number" min="0" max="${sec}" step="${bcastInv().unitSec}" value="${tag.usadSec}" aria-label="USA Diving seconds" onchange="${call('usadSec', 'Number(this.value)||0')}"/> sec of ${bmmss(sec)}</span>` : ''}
+  </div>`;
+}
+function bcSessInvCtl(sess, c, pfx, name, sec) {
+  return bcInvCtl(bcastSessBrkTag(c, pfx, name, sec), sec, (f, v) => `setBcast('${sess.id}','${pfx}${f.charAt(0).toUpperCase() + f.slice(1)}',${v})`);
+}
+function bcastInvIssues(sess) {
+  if (!bcastInvOn() || !bcastOn(sess)) return [];
+  const out = [];
+  const inv = bcastInventory(sess);
+  if (inv) inv.flags.forEach(f => out.push({ title: 'Commercial time needs a look', detail: f }));
+  (sess.events || []).forEach(ev => {
+    if (!isBcastEv(sess, ev)) return;
+    const off = bcastOffStandard(ev);
+    if (off) out.push({ title: 'Commercial breaks are not on the standard rounds', detail: `${evName(ev)} has commercial breaks after ${off.cur.length ? 'rounds ' + bcRoundList(off.cur) : 'no rounds'}. The standard is after rounds ${bcRoundList(off.std)}.` });
+  });
+  return out;
+}
+function renderBcastInvBox(sess, rows) {
+  if (!bcastInvOn()) return `<div class="bc-inv off"><span class="bc-hint">Commercial time is not being tracked for this meet.</span> <button type="button" class="bc-dp ghost" onclick="setBcastInv('on',true)">Track it</button></div>`;
+  const inv = bcastInv(), t = bcastInventoryOf(rows);
+  const offStd = (sess.events || []).filter(e => isBcastEv(sess, e)).map(e => ({ e, off: bcastOffStandard(e) })).filter(x => x.off);
+  return `<div class="bc-inv">
+    <div class="bc-inv-hd">Commercial time <span>this broadcast</span></div>
+    ${t ? `<div class="bc-sum">
+      <div><span class="bc-sum-l">Commercial time</span><span class="bc-sum-v">${bmmss(t.total)} \u00b7 ${+(t.total / t.unit).toFixed(2)} units</span></div>
+      <div><span class="bc-sum-l">USA Diving ${t.pct}%</span><span class="bc-sum-v ${Math.round(t.usad - t.target) ? 'up' : ''}">${bmmss(t.usad)} of ${bmmss(Math.round(t.target))}</span></div>
+      <div><span class="bc-sum-l">ESPN</span><span class="bc-sum-v">${bmmss(t.espn)}</span></div>
+    </div>` : `<span class="bc-hint">No break in this block is marked commercial yet. Mark them on the breaks below and under each event.</span>`}
+    ${t ? t.flags.map(f => `<span class="bc-hint warn">${esc(f)}</span>`).join('') : ''}
+    ${offStd.map(x => `<span class="bc-hint warn">${esc(evName(x.e))}: commercial breaks are after ${x.off.cur.length ? 'rounds ' + x.bcRoundList(off.cur) : 'no rounds'}; the standard is after rounds ${x.bcRoundList(off.std)}. <button type="button" class="bc-dp ghost" onclick="setBcastStdBreaks('${sess.id}','${x.e.id}')">Use the standard rounds</button></span>`).join('')}
+    <div class="bc-inv-set">
+      <span>USA Diving share</span><input class="ep-inp bc-dur-i" type="number" min="0" max="100" step="1" value="${inv.sharePct}" aria-label="USA Diving share percent" onchange="setBcastInv('sharePct',this.value)"/><span>%</span>
+      <span class="bc-br-inv-sep"></span><span>Units</span>
+      ${[15, 30].map(u => `<button type="button" class="bc-dp ${inv.unitSec === u ? 'on' : ''}" onclick="setBcastInv('unitSec',${u})">${u}s</button>`).join('')}
+      <span class="bc-br-inv-sep"></span><span>Standard rounds: men</span><input class="ep-inp bc-inv-r" value="${inv.menRounds.join(', ')}" aria-label="Men's commercial rounds" onchange="setBcastInv('menRounds',this.value)"/>
+      <span>women</span><input class="ep-inp bc-inv-r" value="${inv.womenRounds.join(', ')}" aria-label="Women's commercial rounds" onchange="setBcastInv('womenRounds',this.value)"/>
+      <button type="button" class="bc-dp ghost" onclick="setBcastInv('on',false)">Stop tracking for this meet</button>
+    </div>
+    <span class="bc-hint">These four settings apply to every broadcast in this meet.</span>
+  </div>`;
 }
 // The reset break after introductions is the same kind of thing, so it takes
 // the same seconds-accurate control.
@@ -374,7 +556,7 @@ function bcastAwardsRows(sess, evs, startSec) {
   };
   const meta = { evName: label, evId: list[0].id };
   const pushBreak = () => {
-    if (awSec > 0) push('break', 'awardsBreak', awName.toUpperCase(), awSec, Object.assign({ breakLabel: awName, awardsBreak: true }, meta));
+    if (awSec > 0) push('break', 'awardsBreak', awName.toUpperCase(), awSec, Object.assign({ breakLabel: awName, awardsBreak: true, inv: bcastSessBrkTag(c, 'awardsBreak', awName, awSec) }, meta));
   };
 
   if (awPos === 'beforePrep') pushBreak();
@@ -630,7 +812,7 @@ function bcastRows(sess) {
 
   const pushReset = () => {
     if (resetSec <= 0) return;
-    push('reset', 'reset', resetName.toUpperCase(), resetSec, { evName: evLabel, breakLabel: resetName, resetPos });
+    push('reset', 'reset', resetName.toUpperCase(), resetSec, { evName: evLabel, breakLabel: resetName, resetPos, inv: bcastSessBrkTag(c, 'reset', resetName, resetSec) });
   };
   // Show elements — countdown video, moment of silence, presentation. Set on
   // the Flow tab of the dive-order screen; stored on their own list so no
@@ -754,7 +936,7 @@ function bcastRows(sess) {
       const nextSeg = segs[i + 1];
       push('break', 'break', (br.name || 'Break').toUpperCase(), brSec, {
         evId: ev.id, evName: nextSeg ? evName(nextSeg.ev) : evName(ev),
-        round: nextSeg ? nextSeg.round : sg.round, rounds: nRounds, breakLabel: br.name || 'Break',
+        round: nextSeg ? nextSeg.round : sg.round, rounds: nRounds, breakLabel: br.name || 'Break', inv: brkTag(br.name, br, brSec),
       });
     }
   });
@@ -764,7 +946,7 @@ function bcastRows(sess) {
     const fbSec = bcastFlashBreakSec(c);
     if (fbSec > 0 && deferred.length) {
       const fbName = bcastFlashBreakName(c);
-      push('break', 'flashBreak', fbName.toUpperCase(), fbSec, { breakLabel: fbName, flashBreak: true, evName: evLabel, evId: deferred[0].id });
+      push('break', 'flashBreak', fbName.toUpperCase(), fbSec, { breakLabel: fbName, flashBreak: true, evName: evLabel, evId: deferred[0].id, inv: bcastSessBrkTag(c, 'flashBreak', fbName, fbSec) });
     }
     deferred.forEach(pushFlash);
     // NOTE: no session label here on purpose — see bcastHandoffLabel().
@@ -944,6 +1126,7 @@ function renderBcastSessPanel(sess) {
       <div><span class="bc-sum-l">Total runtime</span><span class="bc-sum-v">${bsec(totalSec)}</span></div>
       <div><span class="bc-sum-l">vs. standard clock</span><span class="bc-sum-v ${delta > 0 ? 'up' : ''}">${delta > 0 ? '+' : ''}${delta} min</span></div>
     </div>
+    ${renderBcastInvBox(sess, rows)}
 
     <div class="bc-grid">
       ${num(c.introsOn === false ? 'Boards close → round one (min)' : 'Boards close → intros (min)',
@@ -1003,6 +1186,7 @@ function renderBcastSessPanel(sess) {
     <div class="bc-f wide"><label>${c.introsOn === false ? 'Break before round one' : 'Reset break around introductions'}</label>
       <input class="fi" value="${esc(c.resetName)}" onchange="setBcast('${sess.id}','resetName',this.value)" aria-label="Name of the break" placeholder="Commercial break"/>
       ${bcDurCtl(bcastResetSec(c), `setBcastResetSec('${sess.id}',`, `setBcastResetPart('${sess.id}',`)}
+      ${bcSessInvCtl(sess, c, 'reset', c.resetName || 'Commercial break', bcastResetSec(c))}
       ${(() => {
     // With no walk-out there is nothing to be before, after or in the middle of,
     // so only the two positions that still mean something are offered \u2014 and the
@@ -1074,6 +1258,7 @@ function renderBcastSessPanel(sess) {
     ${held ? `<div class="bc-f wide"><label>Break before flash interviews</label>
       <input class="fi" value="${esc(bcastFlashBreakName(c))}" onchange="setBcast('${sess.id}','flashBreakName',this.value)" aria-label="Name of the break" placeholder="Commercial break"/>
       ${bcDurCtl(bcastFlashBreakSec(c), `setBcastFlashSec('${sess.id}',`, `setBcastFlashPart('${sess.id}',`)}
+      ${bcSessInvCtl(sess, c, 'flashBreak', bcastFlashBreakName(c), bcastFlashBreakSec(c))}
       <span class="bc-hint">${bcastFlashBreakSec(c) === 0 ? 'Set to None. The flash interviews follow the last dive directly.' : 'Last dive, this break, then flash interviews with the winners. The medals wait for the next block.'}</span>
     </div>` : ''}
     <div class="bc-grid">
@@ -1096,6 +1281,7 @@ function renderBcastSessPanel(sess) {
     ${heldOnly ? '' : `<div class="bc-f wide"><label>Break around the awards <span class="bc-opt">optional</span></label>
       <input class="fi" value="${esc(c.awardsBreakName || 'Commercial break')}" onchange="setBcast('${sess.id}','awardsBreakName',this.value)" aria-label="Name of the break" placeholder="Commercial break"/>
       ${bcDurCtl(bcastAwardsSec(c), `setBcastAwardsSec('${sess.id}',`, `setBcastAwardsPart('${sess.id}',`)}
+      ${bcSessInvCtl(sess, c, 'awardsBreak', c.awardsBreakName || 'Commercial break', bcastAwardsSec(c))}
       ${(() => {
     const aSec = bcastAwardsSec(c);
     const aPos = bcastAwardsPos(c);
@@ -1150,6 +1336,7 @@ function renderBcastEvPanel(sess, ev) {
       <input class="fi bc-br-name" value="${esc(b.name)}" aria-label="Name of the break" placeholder="Break name" onchange="setBcastBreak('${sess.id}','${ev.id}',${i},'name',this.value)"/>
       ${bcDurCtl(sec, `setBcastBreakSec('${sess.id}','${ev.id}',${i},`, `setBcastBreakPart('${sess.id}','${ev.id}',${i},`)}
       <span class="bc-br-v">${sec === 0 ? 'no break' : bmmss(sec)}</span>
+      ${bcInvCtl(brkTag(b.name, b, sec), sec, (f, v) => `setBcastBreak('${sess.id}','${ev.id}',${i},'${f}',${v})`)}
       ${last ? `<span class="bc-br-note">last round — only used if another event follows</span>` : ''}
     </div>`;
   }).join('');
@@ -1232,7 +1419,7 @@ function setBcast(sessId, field, value) {
         if (!isBcastEv(sess, ev)) return;
         if (!ev.bcast) ev.bcast = {};
         if (!(Number(ev.bcast.spd) > 0)) ev.bcast.spd = 45;
-        if (!Array.isArray(ev.bcast.breaks) || !ev.bcast.breaks.length) ev.bcast.breaks = bcastBreaks(ev);
+        if (!Array.isArray(ev.bcast.breaks) || !ev.bcast.breaks.length) ev.bcast.breaks = bcastStdBreaks(ev) || bcastBreaks(ev);
       });
     }
     cascadeSession(s, sess.id);
@@ -1257,6 +1444,13 @@ function setBcastBreak(sessId, evId, idx, field, value) {
     if (field === 'min') { cur[idx].sec = clampSec(Number(value) * 60); cur[idx].min = cur[idx].sec / 60; }
     else if (field === 'sec') { cur[idx].sec = clampSec(value); cur[idx].min = cur[idx].sec / 60; }
     else cur[idx][field] = value;
+    // Marking a plain "Break" commercial renames it, and the other way round, so
+    // the sheet never prints BREAK over a commercial.
+    if (field === 'comm') {
+      const nm = String(cur[idx].name || '').trim();
+      if (value === true && /^break$/i.test(nm)) cur[idx].name = 'Commercial break';
+      if (value === false && /^commercial break$/i.test(nm)) cur[idx].name = 'Break';
+    }
     ev.bcast.breaks = cur;
     cascadeSession(s, sess.id);
   });
@@ -1360,7 +1554,8 @@ function resetPaCues() {
 // runs, so nothing has to be retyped.
 const BCAST_SHOW_KEYS = ['boardsCloseMin', 'introsOn', 'introSecPer', 'introFlatMin', 'resetSec', 'resetMin',
   'resetName', 'resetPos', 'resetSplitAfter', 'introMode', 'interleave', 'awardsMode', 'flashMin', 'ceremonyPrepMin', 'ceremonyMin',
-  'awardsBreakSec', 'awardsBreakName', 'awardsBreakPos', 'flashBreakSec', 'flashBreakName'];
+  'awardsBreakSec', 'awardsBreakName', 'awardsBreakPos', 'flashBreakSec', 'flashBreakName',
+  'resetComm', 'resetOwn', 'resetUsadSec', 'awardsBreakComm', 'awardsBreakOwn', 'awardsBreakUsadSec', 'flashBreakComm', 'flashBreakOwn', 'flashBreakUsadSec'];
 
 // Every final in the meet, in running order.
 function bcastAllFinals() {
@@ -1493,7 +1688,7 @@ function executeBcastCopy() {
           if (nR !== srcBr.length) adj++;
           ev.bcast.breaks = Array.from({ length: nR }, (_, i) => {
             const b = srcBr[Math.min(i, srcBr.length - 1)] || { name: 'Break', sec: BCAST_BREAK_DEFAULT_SEC };
-            return { name: b.name, sec: brkSec(b, BCAST_BREAK_DEFAULT_SEC), min: brkSec(b, BCAST_BREAK_DEFAULT_SEC) / 60 };
+            return brkCarry({ name: b.name, sec: brkSec(b, BCAST_BREAK_DEFAULT_SEC), min: brkSec(b, BCAST_BREAK_DEFAULT_SEC) / 60 }, b);
           });
         }
         if (st.doShow) {
@@ -1598,7 +1793,7 @@ function renderBcastSheet(timedSessions, opts) {
       return `<tr class="bcr k-${r.kind}">
         <td class="bcr-t">${bclock(r.startSec)}</td>
         <td class="bcr-k">${BC_KIND_LABEL[r.kind] || ''}</td>
-        <td class="bcr-l">${esc(bcastRowLabel(r))}${bcNote(r, forCoaches) ? `<span class="bcr-note">${esc(bcNote(r, forCoaches))}</span>` : ''}</td>
+        <td class="bcr-l">${esc(bcastRowLabel(r))}${bcNote(r, forCoaches) ? `<span class="bcr-note">${esc(bcNote(r, forCoaches))}</span>` : ''}${(!forCoaches && bcastInvOn() && r.inv && r.durSec > 0) ? `<span class="bcr-note">${esc(brkOwnText(r))}</span>` : ''}</td>
         <td class="bcr-p">${per}</td>
         <td class="bcr-d">${r.durSec ? bsec(r.durSec) : ''}</td>
         ${showCues ? `<td class="bcr-c">${esc(cue)}</td>` : ''}
@@ -1613,6 +1808,7 @@ function renderBcastSheet(timedSessions, opts) {
         <span class="bcs-day">${day ? esc(fullDate(day.date)) : ''}</span>
         <span class="bcs-win">${bclockShort(rows[0].startSec)} – ${bclockShort(rows[rows.length - 1].endSec)} · ${bsec(total)}</span>
       </div>
+      ${(() => { const iv = forCoaches ? null : bcastInventoryOf(rows); return iv ? `<div class="bcs-inv" style="font-size:9.5px;font-weight:600;margin:2px 0 4px">Commercial time ${bmmss(iv.total)} \u00b7 USA Diving ${bmmss(iv.usad)} (${iv.total ? Math.round(iv.usad / iv.total * 100) : 0}%) \u00b7 ESPN ${bmmss(iv.espn)}</div>` : ''; })()}
       <table class="bcs-tbl">
         <thead><tr><th>Time</th><th></th><th>Element</th><th>Per</th><th>Duration</th>${showCues ? '<th>PA announcement</th>' : ''}</tr></thead>
         <tbody>${body}</tbody>
