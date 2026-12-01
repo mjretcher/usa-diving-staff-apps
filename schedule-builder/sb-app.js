@@ -1008,7 +1008,7 @@ function detectConflicts(){
     // purpose, so they must not be reported as scheduling errors.
     const stack=sessions.filter(s=>!isParallel(s));
     const dayLabel=shortDate(day.date);
-    const openM=Number(day.openMinutes||420),closeM=Number(day.closeMinutes||1200);
+    const openM=Number(day.openMinutes||420),closeM=dayAutoClose(day.id)!=null?dayAutoClose(day.id):Number(day.closeMinutes||1200);
     // Commercial time on broadcast blocks: the share, the units and the standard rounds.
     if(typeof bcastInvIssues==='function')sessions.forEach(x=>bcastInvIssues(x).forEach(m=>issues.push({sev:'warn',title:m.title,detail:`${sessLabelOf(x,timed)}: ${m.detail}`,loc:dayLabel,fixSessId:x.id,dayId:day.id,fixHint:'edit'})));
     // Blocks running at the same time: listed for visibility, plus a real warning
@@ -1849,7 +1849,24 @@ function updSess(id,field,value){
 // close" blocks end exactly at closing time, and the health check flags anything
 // scheduled outside the window. Defaults are 6:30 AM - 8:00 PM.
 function dayOpenFor(dayId){const d=(S.meet.days||[]).find(x=>x.id===dayId);return d&&d.openMinutes!=null?Number(d.openMinutes):390;}
-function dayCloseFor(dayId){const d=(S.meet.days||[]).find(x=>x.id===dayId);return d&&d.closeMinutes!=null?Number(d.closeMinutes):1200;}
+// The closing time typed for the day: the venue's own limit.
+function dayCloseStored(dayId){const d=(S.meet.days||[]).find(x=>x.id===dayId);return d&&d.closeMinutes!=null?Number(d.closeMinutes):1200;}
+// With "Pool closes after the last event" ticked, the day's closing time IS the end
+// of its last competition session and follows the schedule. The typed time is kept
+// underneath and comes back when the box is unticked. Blocks set to "fit to facility
+// close" and the delay projections keep working from the typed time.
+function dayAutoClose(dayId){
+  const d=(S.meet.days||[]).find(x=>x.id===dayId);
+  if(!d||!d.closeAfterLast)return null;
+  let end=null;
+  (S.sessions||[]).forEach(x=>{
+    if(x.dayId!==dayId||x.isPractice||!(x.events||[]).length)return;
+    const t=calcSessTiming(x);
+    if(t&&t.sessionEndMinutes!=null&&(end==null||t.sessionEndMinutes>end))end=t.sessionEndMinutes;
+  });
+  return end;
+}
+function dayCloseFor(dayId){const a=dayAutoClose(dayId);return a!=null?a:dayCloseStored(dayId);}
 function setDayOpen(dayId,mins){upd(s=>{const d=s.meet.days.find(x=>x.id===dayId);if(d){d.openMinutes=Number(mins);}reflowDay(s,dayId);});}
 function setDayClose(dayId,mins){upd(s=>{const d=s.meet.days.find(x=>x.id===dayId);if(d){d.closeMinutes=Number(mins);}reflowDay(s,dayId);});}
 // How many blocks on this day sit outside the facility window right now.
@@ -1897,12 +1914,12 @@ function openFacilityHours(dayId){
 // Copy this day's hours onto every other day — venues rarely change their hours
 // mid-meet, so setting them once and stamping them across is the common case.
 function applyHoursToAllDays(dayId){
-  const open=dayOpenFor(dayId),close=dayCloseFor(dayId),cal=dayClosesAfterLast(dayId);
+  const open=dayOpenFor(dayId),close=dayCloseStored(dayId),cal=dayClosesAfterLast(dayId);
   const others=(S.meet.days||[]).filter(d=>d.id!==dayId).length;
   if(!others){toast('This is the only day');return;}
   askConfirm({
     title:'Use these hours every day?',
-    message:`All ${others} other day${others===1?'':'s'} will be set to ${f12(open)} - ${f12(close)}${cal?', and the pool will close after the last event on each day':''}. You can undo with Cmd+Z.`,
+    message:`All ${others} other day${others===1?'':'s'} will be set to ${cal?`open at ${f12(open)}, and the pool will close after the last event on each day`:`${f12(open)} - ${f12(close)}`}. You can undo with Cmd+Z.`,
     confirmText:'Apply to all days',
     onConfirm:()=>{
       upd(s=>{s.meet.days.forEach(d=>{d.openMinutes=open;d.closeMinutes=close;d.closeAfterLast=cal;reflowDay(s,d.id);});});
@@ -4182,13 +4199,13 @@ function renderEditPrac(sess,t,flights,buf){
         <label class="fitclose-label"><input type="checkbox" ${sess.fitToClose?'checked':''} onchange="toggleFitToClose('${sess.id}')"/> Fit to facility close time</label>
         <div class="fitclose-time ${sess.fitToClose?'':'dim'}">
           <span>Facility closes</span>
-          <input class="fi-sm" type="time" value="${f24(dayCloseFor(sess.dayId))}" onchange="setDayClose('${sess.dayId}',pt(this.value))"/>
+          <input class="fi-sm" type="time" value="${f24(dayCloseStored(sess.dayId))}" onchange="setDayClose('${sess.dayId}',pt(this.value))"/>
         </div>
       </div>
       <div class="fitclose-toggle-row" style="margin-top:6px">
         <label class="fitclose-label" title="Keeps this block on your working schedule and the Operations output, but leaves it off the Public, Athletes, and Judges schedules"><input type="checkbox" ${sess.hideFromPublic?'checked':''} onchange="toggleHideFromPublic('${sess.id}')"/> Internal only — leave off the public schedule</label>
       </div>
-      ${sess.fitToClose?`<div class="fitclose-note">Ends at ${f12(dayCloseFor(sess.dayId))} — duration adjusts automatically as earlier events shift.${(t.fitDur||0)<=0?' <strong style="color:var(--red)">Starts after close — no time left.</strong>':''}</div>`:''}
+      ${sess.fitToClose?`<div class="fitclose-note">Ends at ${f12(dayCloseStored(sess.dayId))} — duration adjusts automatically as earlier events shift.${(t.fitDur||0)<=0?' <strong style="color:var(--red)">Starts after close — no time left.</strong>':''}</div>`:''}
     </div>
     ${renderParallelBox(sess)}
     <div class="fg"><label class="fl">Buffer after this block</label><div class="chiprow">${bufChips}<button class="chip" onclick="askPrompt({title:'Buffer after this block (min)',message:'Minutes before the next session starts.',inputType:'number',defaultValue:sess.bufferMinutes||0,confirmText:'Set',onConfirm:(v)=>{if(v!=='')setBuffer('${sess.id}',Number(v)||0)}})">Custom</button></div></div>
@@ -5930,6 +5947,7 @@ function renderFacilityHoursModal(){
   const outside=blocksOutsideHours(dayId);
   const others=(S.meet.days||[]).length-1;
   const cal=dayClosesAfterLast(dayId);
+  const auto=dayAutoClose(dayId)!=null;
   const le=cal?dayLastEvent(dayId):null;
   const late=le?timedForDay(dayId).filter(x=>isPoolUseBlock(x)&&x.timing.sessionEndMinutes>le.end).length:0;
   return`<div class="modal" onclick="event.stopPropagation()">
@@ -5937,7 +5955,7 @@ function renderFacilityHoursModal(){
     <div class="modal-body">
       <div class="hours-grid">
         <div class="fg"><label class="fl">Pool opens</label><input class="fi" type="time" value="${f24(open)}" onchange="setDayOpen('${dayId}',pt(this.value))"/></div>
-        <div class="fg"><label class="fl">Pool closes</label><input class="fi" type="time" value="${f24(close)}" onchange="setDayClose('${dayId}',pt(this.value))"/></div>
+        <div class="fg"><label class="fl">Pool closes</label><input class="fi" type="time" value="${f24(close)}" ${auto?'disabled':''} onchange="setDayClose('${dayId}',pt(this.value))"/></div>
       </div>
       ${bad
         ?`<div class="hours-note bad">Closing time is before opening time — fix one of them or blocks won't lay out correctly.</div>`
@@ -5945,7 +5963,7 @@ function renderFacilityHoursModal(){
       ${outside?`<div class="hours-note warn">${outside} block${outside===1?'':'s'} on this day fall${outside===1?'s':''} outside these hours. Nothing was moved — check the health panel to see which.</div>`:''}
       <label class="hours-check"><input type="checkbox" ${cal?'checked':''} onchange="setDayCloseAfterLast('${dayId}',this.checked)"/> Pool closes after the last event</label>
       ${cal?(le
-        ?`<div class="hours-note">Closed to warm-ups and training from <b>${f12(le.end)}</b>, when ${esc(sessLabelOf(le.sess))} ends${le.evLabel?` (${esc(le.evLabel)})`:''}. This time follows the schedule and prints on the schedules and handouts.</div>`
+        ?`<div class="hours-note">Closed to warm-ups and training from <b>${f12(le.end)}</b>, when ${esc(sessLabelOf(le.sess))} ends${le.evLabel?` (${esc(le.evLabel)})`:''}. Pool closes is set to this time and follows the schedule, and it prints on the schedules and handouts. Untick the box to type a closing time.</div>`
         :`<div class="hours-note">No competition events on this day yet, so nothing prints until there are.</div>`):''}
       ${late?`<div class="hours-note warn">${late} training block${late===1?'':'s'} on this day run${late===1?'s':''} after the last event. Nothing was moved.</div>`:''}
       <p class="hours-help">These hours don't move any blocks on their own. They set the earliest time the auto-stacker will start a block, they're what "fit to facility close" ends at, and anything scheduled outside them gets flagged in the health check.</p>
@@ -6195,7 +6213,7 @@ function renderMeetModal(){
           <span>Pool open</span>
           <input class="fi-sm" type="time" value="${f24(dayOpenFor(d.id))}" onchange="setDayOpen('${d.id}',pt(this.value))"/>
           <span>to</span>
-          <input class="fi-sm" type="time" value="${f24(dayCloseFor(d.id))}" onchange="setDayClose('${d.id}',pt(this.value))"/>
+          <input class="fi-sm" type="time" value="${f24(dayCloseFor(d.id))}" ${dayAutoClose(d.id)!=null?'disabled title="Follows the last event. Untick Pool closes after the last event in Facility hours to type a time."':''} onchange="setDayClose('${d.id}',pt(this.value))"/>
         </div>
         <div class="chiprow"><button class="chip ${!d.eventTag?'on':''}" onclick="setDayEventTag('${d.id}','')" title="Shared — appears in every event's schedule">Shared</button>${EVENT_TAGS.map(t=>`<button class="chip ${d.eventTag===t.k?'on':''}" style="${d.eventTag===t.k?`background:${t.c};border-color:${t.c};color:#fff`:''}" onclick="setDayEventTag('${d.id}','${t.k}')">${t.s}</button>`).join('')}</div>
       </div>`}).join('')}</div><button class="btn btn-sm" onclick="addDay()">+ Add day</button></div>

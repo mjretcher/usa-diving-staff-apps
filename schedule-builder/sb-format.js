@@ -192,7 +192,7 @@ function fmtLongest(){
         const le=s&&(s._long.events||[]).find(e=>e.id===g.evId);
         g.extra=(pe&&le)?Math.round((le.eventEndMinutes-le.eventStartMinutes)-(pe.eventEndMinutes-pe.eventStartMinutes)):null;
       });
-      const close=dayCloseFor(day.id);
+      const close=dayCloseStored(day.id);
       // Blocks pinned to a clock time do not move; say so if a session now runs into one.
       const hits=[];
       keep.sessions.filter(x=>x.dayId===day.id&&isParallel(x)&&!x.parallelWith&&planBy.has(x.id)).forEach(fx=>{
