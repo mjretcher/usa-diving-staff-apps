@@ -4089,12 +4089,12 @@ function renderCardEvents(sess,t){
     const needsSplit=(ev.rawMin>=150||divers>=40)&&ev.round!=='Final'&&!ev._combined;
     const roundCls=(ev.round||'qualifier').toLowerCase().replace(/[^a-z]+/g,'');
     const name=ev._combined?ev._combinedNames.join(' + '):evName(ev);
-    const diveSub=ev._combined?`${ev._combinedMembers.length} events combined`:`${ev.numberOfDives||ev.defaultDives||0} dives · ${ev.secondsPerDive||ev.defaultSpd||35}s/dive`;
+    const diveSub=ev._combined?`${ev._combinedMembers.length} events combined`:`${ev.numberOfDives||ev.defaultDives||0} dives · ${ev._bcast?bcastEvSpd(ev):(ev.secondsPerDive||ev.defaultSpd||35)}s/dive`;
     return`<div class="sc-ev ${ev._combined?'is-combined':''} ${ev._simul?'is-simul':''}" draggable="true" data-ev="${ev.id}" data-sess="${sess.id}">
       <span class="ev-handle" title="Drag to reorder or to another session">⠿</span>
       <div class="ev-info">
-        <div class="ev-name">${esc(name)}${ev._combined?'<span class="ev-tag combined">COMBINED</span>':''}${ev._simul?'<span class="ev-tag simul">SIMULTANEOUS</span>':''}</div>
-        <div class="ev-sub">${diveSub} · ${fdur(ev.evMin)}</div>
+        <div class="ev-name">${esc(name)}${(ev._combined||ev._bcastCombined)?'<span class="ev-tag combined">COMBINED</span>':''}${ev._simul?'<span class="ev-tag simul">SIMULTANEOUS</span>':''}</div>
+        <div class="ev-sub">${diveSub} · ${fdur(ev.evMin)}${ev._bcastCombined?' for both':''}</div>
       </div>
       <div class="ev-stat">
         <span class="ev-stat-val ${divers?'':'empty'}">${divers||'—'}</span>

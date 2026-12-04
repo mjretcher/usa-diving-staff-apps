@@ -177,6 +177,21 @@ function bcastDiveOrder(evs) {
     .map(x => x.e);
 }
 
+// Two finals alternating rounds are run as ONE event: round 1 of each, a break,
+// round 2 of each, a break. So there is one break per round, not one per event
+// per round, and it is taken from a single event's settings — the event with
+// the most rounds, because it is the only one that has a slot for every round
+// (ties go to the event that dives first). Null when the block is not combined.
+function bcastCombined(sess) {
+  const evs = (sess.events || []).filter(e => isBcastEv(sess, e));
+  return evs.length > 1 && Boolean(bcastCfg(sess).interleave);
+}
+function bcastBreakOwner(sess) {
+  if (!bcastCombined(sess)) return null;
+  const order = bcastDiveOrder((sess.events || []).filter(e => isBcastEv(sess, e)));
+  return order.reduce((a, e) => bcastDives(e) > bcastDives(a) ? e : a, order[0]);
+}
+
 // ── BREAK LENGTHS ─────────────────────────────────────────────────────
 // Breaks are stored in SECONDS. A television break is not always a round
 // number of minutes — it can be a 30-second reset between rounds, a 90-second
@@ -896,6 +911,7 @@ function bcastRows(sess) {
   const awardsToNext = Boolean(nextBlock);
   const ceremonyAfterEach = c.awardsMode === 'after' && !interleaved && !awardsToNext;
   const deferred = [];
+  const breakOwner = interleaved ? bcastBreakOwner(sess) : null;
 
   // Flash interviews happen on the deck the moment the last dive is scored, so
   // they never travel. The awards block is built by bcastAwardsRows() and can
@@ -903,6 +919,14 @@ function bcastRows(sess) {
   const pushFlash = (ev) => {
     if (!bcastAwardsHappen(sess)) return;   // nothing to interview anyone about
     if (Number(c.flashMin) > 0) push('flash', 'flash', 'FLASH INTERVIEWS', Number(c.flashMin) * 60, { evName: evName(ev), evId: ev.id });
+  };
+  // Combined finals finish together, so the winners are interviewed in ONE
+  // flash window. It used to be one window per event, which put the flash time
+  // on the clock twice.
+  const pushFlashRun = (list) => {
+    if (!interleaved || list.length < 2) { list.forEach(pushFlash); return; }
+    if (!bcastAwardsHappen(sess)) return;
+    if (Number(c.flashMin) > 0) push('flash', 'flash', 'FLASH INTERVIEWS', Number(c.flashMin) * 60, { evName: list.map(e => evName(e)).join(' & '), evId: list[0].id });
   };
   // One run of ceremonies = one prep, one break, then the medals back to back.
   const pushAwardsRun = (list) => {
@@ -935,13 +959,18 @@ function bcastRows(sess) {
     if (isEvLastRound) deferred.push(ev);
     if (isLastSeg) return; // nothing follows the last segment except the back of show
 
-    const br = bcastBreaks(ev)[sg.round - 1];
+    // Combined finals: the round is not over until every event has dived it, so
+    // nothing goes between the two halves of a round, and the break that follows
+    // the round is taken once, from the one event that holds the breaks.
+    const nextSeg = segs[i + 1];
+    if (breakOwner && nextSeg.round === sg.round) return;
+    const brEv = breakOwner || ev;
+    const br = bcastBreaks(brEv)[sg.round - 1];
     const brSec = br ? brkSec(br, 0) : 0;
     if (brSec > 0) {
-      const nextSeg = segs[i + 1];
       push('break', 'break', (br.name || 'Break').toUpperCase(), brSec, {
-        evId: ev.id, evName: nextSeg ? evName(nextSeg.ev) : evName(ev),
-        round: nextSeg ? nextSeg.round : sg.round, rounds: nRounds, breakLabel: br.name || 'Break', inv: brkTag(br.name, br, brSec),
+        evId: brEv.id, evName: nextSeg ? evName(nextSeg.ev) : evName(ev),
+        round: nextSeg ? nextSeg.round : sg.round, rounds: bcastDives(brEv), breakLabel: br.name || 'Break', inv: brkTag(br.name, br, brSec),
       });
     }
   });
@@ -953,7 +982,7 @@ function bcastRows(sess) {
       const fbName = bcastFlashBreakName(c);
       push('break', 'flashBreak', fbName.toUpperCase(), fbSec, { breakLabel: fbName, flashBreak: true, evName: evLabel, evId: deferred[0].id, inv: bcastSessBrkTag(c, 'flashBreak', fbName, fbSec) });
     }
-    deferred.forEach(pushFlash);
+    pushFlashRun(deferred);
     // NOTE: no session label here on purpose — see bcastHandoffLabel().
     push('handoff', 'awardsMoved', 'AWARDS HELD — CEREMONY RUNS AFTER THE NEXT BLOCK', 0, {
       evName: evLabel, nextSessId: nextBlock.id, handoffOf: evLabel,
@@ -962,7 +991,7 @@ function bcastRows(sess) {
     // We can still be presenting medals handed to US by the block before.
     if (incomingEvs.length) pushAwardsRun(incomingEvs);
   } else {
-    deferred.forEach(pushFlash);
+    pushFlashRun(deferred);
     pushAwardsRun(deferred.concat(incomingEvs));
   }
   push('finish', 'finish', 'FINISH', 0, { evName: evLabel });
@@ -1000,15 +1029,20 @@ function bcastTimingInner(sess) {
   const finish = rows[rows.length - 1];
 
   // Per-event window = first round start → last round end for that event.
+  // Combined finals are one event on the schedule: both carry the same window,
+  // first dive of the block to the last, so neither reads as starting late or
+  // finishing early.
+  const combined = bcastCombined(sess) && roundRows.length > 0;
   const tevs = [];
   (sess.events || []).forEach(ev => {
     const mine = roundRows.filter(r => r.evId === ev.id);
     if (mine.length) {
-      const s = mine[0].startSec / 60, e = mine[mine.length - 1].endSec / 60;
+      const win = combined ? roundRows : mine;
+      const s = win[0].startSec / 60, e = win[win.length - 1].endSec / 60;
       const d = calcEvDur(ev);
       tevs.push(Object.assign({}, ev, {
         eventStartMinutes: s, eventEndMinutes: e, evMin: e - s, rawMin: d.rawMin,
-        _combined: false, _simul: false, _bcast: true,
+        _combined: false, _simul: false, _bcast: true, _bcastCombined: combined,
       }));
     }
   });
@@ -1235,7 +1269,8 @@ function renderBcastSessPanel(sess) {
         <button class="chip ${!c.interleave ? 'on' : ''}" onclick="setBcast('${sess.id}','interleave',false)">One event, then the other</button>
       </div>
       ${c.interleave
-        ? `<span class="bc-hint">Round 1 of <strong>${esc(evName(lead))}</strong>${tied ? '' : ` (the bigger field, ${leadN})`}, then round 1 of <strong>${esc(evName(follow))}</strong>${tied ? '' : ` (${followN})`}, then round 2 of each, and so on.${bcastDives(lead) !== bcastDives(follow) ? ` ${esc(evName(bcastDives(lead) > bcastDives(follow) ? lead : follow))} has the extra round and finishes on its own.` : ''}</span>`
+        ? `<span class="bc-hint">Round 1 of <strong>${esc(evName(lead))}</strong>${tied ? '' : ` (the bigger field, ${leadN})`}, then round 1 of <strong>${esc(evName(follow))}</strong>${tied ? '' : ` (${followN})`}, then round 2 of each, and so on.${bcastDives(lead) !== bcastDives(follow) ? ` ${esc(evName(bcastDives(lead) > bcastDives(follow) ? lead : follow))} has the extra round and finishes on its own.` : ''}</span>
+          <span class="bc-hint">Timed as one event: one break after each round, once both have dived it, set under <strong>${esc(evName(bcastBreakOwner(sess)))}</strong>. One flash interview window for both.</span>`
         : `<span class="bc-hint warn">This runs <strong>${esc(evName(evs[0]))}</strong> start to finish and only then starts <strong>${esc(evName(evs[1]))}</strong>. Combined finals normally alternate — round 1 of the bigger field, round 1 of the other, then round 2 of each. Choose <strong>Alternate rounds</strong> for that.</span>`}</div>`;
   })() : ''}
 
@@ -1333,7 +1368,9 @@ function renderBcastEvPanel(sess, ev) {
   const chips = BCAST_SPD_CHOICES.map(v => `<button class="bc-spd ${spd === v ? 'on' : ''}" onclick="setBcastEv('${sess.id}','${ev.id}','spd',${v})">${v}s</button>`).join('') +
     `<button class="bc-spd ${BCAST_SPD_CHOICES.includes(spd) ? '' : 'on'}" onclick="askPrompt({title:'Seconds per diver',message:'Broadcast seconds per diver — announce, dive, music, commentary, replay, score.',inputType:'number',defaultValue:${spd},confirmText:'Set',onConfirm:(v)=>{if(v!=='')setBcastEv('${sess.id}','${ev.id}','spd',Number(v)||45)}})">Custom</button>`;
 
-  const brRows = breaks.map((b, i) => {
+  const owner = bcastBreakOwner(sess);
+  const follows = owner && owner.id !== ev.id;
+  const brRows = follows ? '' : breaks.map((b, i) => {
     const last = i === n - 1;
     const sec = brkSec(b, 0);
     return `<div class="bc-br ${last ? 'last' : ''} ${sec === 0 ? 'off' : ''}">
@@ -1342,7 +1379,7 @@ function renderBcastEvPanel(sess, ev) {
       ${bcDurCtl(sec, `setBcastBreakSec('${sess.id}','${ev.id}',${i},`, `setBcastBreakPart('${sess.id}','${ev.id}',${i},`)}
       <span class="bc-br-v">${sec === 0 ? 'no break' : bmmss(sec)}</span>
       ${bcInvCtl(brkTag(b.name, b, sec), sec, (f, v) => `setBcastBreak('${sess.id}','${ev.id}',${i},'${f}',${v})`)}
-      ${last ? `<span class="bc-br-note">last round — only used if another event follows</span>` : ''}
+      ${last ? `<span class="bc-br-note">${owner ? 'last round — not used, the show goes to the interviews' : 'last round — only used if another event follows'}</span>` : ''}
     </div>`;
   }).join('');
 
@@ -1360,13 +1397,14 @@ function renderBcastEvPanel(sess, ev) {
       <div><div class="bc-ev-l">Seconds per diver</div><div class="bc-spdrow">${chips}</div></div>
       <div class="bc-ev-calc">${divers} divers × ${n} rounds × ${spd}s = <strong>${bsec(diveSec)}</strong> of diving</div>
     </div>
-    <div class="bc-br-hd">
+    ${follows ? `<span class="bc-hint">Breaks for this combined final are set under <strong>${esc(evName(owner))}</strong>. There is one break after each round, once both events have dived it.</span>` : `<div class="bc-br-hd">
       <span class="bc-ev-l" style="margin:0">Breaks — name each one so the producer and PA read the same sheet</span>
       <span class="bc-br-tot">${betweenCt} break${betweenCt === 1 ? '' : 's'} between rounds · <strong>${bmmss(betweenSec)}</strong></span>
       ${bcastAllFinals().length > 1 ? `<button class="bc-dp ghost" onclick="openBcastCopy('${sess.id}','${ev.id}')">Copy this setup to other finals…</button>` : ''}
     </div>
+    ${owner ? `<span class="bc-hint">Combined final: each break runs once, after both events have dived the round.</span>` : ''}
     <div class="bc-br-all"><span>Set every round:</span>${allRow}</div>
-    <div class="bc-brs">${brRows}</div>
+    <div class="bc-brs">${brRows}</div>`}
   </div>`;
 }
 
