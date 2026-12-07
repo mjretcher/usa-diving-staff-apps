@@ -3142,6 +3142,13 @@ function applyMap(m, opts){
     S.pathNotes = fit.notes;
   }
   syncLevels(); syncRouting();
+  // A pathway loaded onto the blank E / W / C structure warns that its
+  // championship lands on several stops. Once a map makes the top level one
+  // meet that warning is out of date.
+  if (S.pathNotes && S.pathNotes.length && groupCountAt(S.levels.length - 1) <= 1){
+    S.pathNotes = S.pathNotes.filter(n => !/^The saved pathway ends at one meet/.test(n));
+    if (!S.pathNotes.length) S.pathNotes = null;
+  }
   if (kept.length) notes = notes.concat(kept.map(k => `Kept this proposal's level (${k}).`));
   S.mapName = m.name || '';
   S.mapId = m.libId || null;
@@ -6920,7 +6927,15 @@ function applyScenarioData(id, row, d){
    (Mike, 2026-11-22). Unsaved changes survive an "Update now" reload. */
 const OPEN_KEY = 'usad.bs.open', DRAFT_KEY = 'usad.bs.draft', DEFAULT_OPEN = 'bs-mvo2c1ou-uno3b';
 function rememberOpen(){
-  try { localStorage.setItem(OPEN_KEY, JSON.stringify({id: S.scenarioId || null, tab: S.panelMode || 'map'})); } catch(e){}
+  // Only a saved proposal is remembered. A blank or never-saved one used to be
+  // stored as "nothing open", and from then on every visit opened a blank map
+  // with Regions / Zones / E / W / C instead of the proposal (Mike, 2026-12-07).
+  // Now the last saved proposal stays remembered and only the tab follows.
+  try {
+    let prev = null; try { prev = JSON.parse(localStorage.getItem(OPEN_KEY) || 'null'); } catch(e){}
+    const id = S.scenarioId ? S.scenarioId : (prev && prev.id) || null;
+    localStorage.setItem(OPEN_KEY, JSON.stringify({id, tab: S.panelMode || 'map'}));
+  } catch(e){}
 }
 function stashDraft(){
   if (!S.booted || !S.dirty) return;
@@ -6933,10 +6948,24 @@ async function openWhereLeftOff(){
   try { draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null'); localStorage.removeItem(DRAFT_KEY); } catch(e){}
   if (draft && !(draft.d && Date.now() - draft.at < 6 * 3600 * 1000)) draft = null;     // only a reload just made
   const tab = last && INSPECTORS.some(t => t.k === last.tab) ? last.tab : null;
-  let id = draft ? draft.id : (last ? last.id : (shareMode() ? null : DEFAULT_OPEN));
+  const fallback = shareMode() ? null : DEFAULT_OPEN;
+  let id = draft ? draft.id : ((last && last.id) || fallback);
+  // The database sometimes takes a moment to wake. One failed read used to
+  // leave a blank map on screen and be remembered as "nothing open", so try a
+  // few times before giving up, and say so when it does.
+  const read = async sid => {
+    let err = null;
+    for (let i = 0; i < 3; i++){
+      try { return await NEON.query(`SELECT name, data, owner, to_char(updated_at,'Mon DD · HH24:MI') u FROM membership.boundary_scenarios WHERE id=$1`, [sid]); }
+      catch(e){ err = e; await new Promise(r => setTimeout(r, 1000 * (i + 1))); }
+    }
+    throw err;
+  };
   try {
     if (id){
-      const res = await NEON.query(`SELECT name, data, owner, to_char(updated_at,'Mon DD · HH24:MI') u FROM membership.boundary_scenarios WHERE id=$1`, [id]);
+      let res = await read(id);
+      // A remembered proposal that has since been deleted: open the default.
+      if (!(res.rows && res.rows.length) && !draft && fallback && id !== fallback){ id = fallback; res = await read(id); }
       if (res.rows && res.rows.length){
         const row = res.rows[0];
         applyScenarioData(id, row, typeof row.data === 'string' ? JSON.parse(row.data) : row.data);
@@ -6948,7 +6977,10 @@ async function openWhereLeftOff(){
       S.dirty = true;
       msg('Your unsaved changes are back on screen. Save the proposal to keep them.');
     }
-  } catch(e){ console.error('open where left off', e); }
+  } catch(e){
+    console.error('open where left off', e);
+    setTimeout(() => msg('Could not open the last proposal: the database did not answer. Use Open… to try again.'), 600);
+  }
   if (tab && tab !== S.panelMode){ S.panelMode = tab; renderPanel(); refreshFlow(); }
   rememberOpen();
 }
@@ -9091,7 +9123,10 @@ function atlasContext(){
 function atlasReadout(){
   const ro = $id('atlReadout'); if (!ro) return;
   ro.innerHTML = consequenceCells().map(x =>
-    `<div class="atl-ro" ${x.hint?`title="${esc(x.hint)}"`:''}><b class="${x.cls?'c-'+x.cls:''}">${x.value}</b><span>${esc(x.label)}</span></div>`).join('');
+    `<div class="atl-ro" ${x.hint?`title="${esc(x.hint)}"`:''}><b class="${x.cls?'c-'+x.cls:''}">${x.value}</b><span>${esc(x.label)}</span>${
+      x.k === 'areas' && x.value === '—' ? `<span class="atl-ro-act"><button class="atl-link" id="atlRoOpen">Open a proposal…</button> <button class="atl-link" id="atlRoMap">Choose a map…</button></span>` : ''}</div>`).join('');
+  const o = $id('atlRoOpen'); if (o) o.addEventListener('click', openProposalPicker);
+  const m = $id('atlRoMap'); if (m) m.addEventListener('click', changeMapPicker);
 }
 
 /* One #bsSvg, moved between the Map workspace, the context strip's mini-map
