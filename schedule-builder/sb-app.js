@@ -6921,7 +6921,7 @@ function renderPP(timed,cfg,titleOverride){
     const cw=sessCeremonyWindows(sess);
     return`<div class="pp-sess">
       <div class="pp-sess-hd">
-        <span class="pp-sess-badge ${hasFinals?'finals':''}">${kind}</span>${(sess.timing&&sess.timing.bcastRows)?`<span class="pp-sess-badge" style="background:#009AC7">On air</span>`:''}
+        <span class="pp-sess-badge ${hasFinals?'finals':''}">${kind}</span>${(cfg.showInternalBlocks&&sess.timing&&sess.timing.bcastRows)?`<span class="pp-sess-badge" style="background:#009AC7">On air</span>`:''}
         <span class="pp-sess-n">Session ${n}</span>
         ${cfg.showTimes?`<span class="pp-sess-win">${cfg.startOnly?`Starts ${f12(t.eventStartMinutes)}`:`${f12(t.eventStartMinutes)} – ${f12(t.sessionEndMinutes)}`}</span>`:''}
         ${cfg.showWU?`<span class="pp-sess-wu">Warm-up ${f12(t.warmupStartMinutes)}–${f12(t.warmupEndMinutes)}</span>`:''}
