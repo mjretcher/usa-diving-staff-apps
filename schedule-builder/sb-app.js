@@ -967,6 +967,25 @@ function calcSessTimingCore(sess){
   const awards=sess.awardsEnabled?15:0;
   return{warmupStartMinutes:wu,warmupEndMinutes:wuEnd,eventStartMinutes:first,competitiveEnd:compEnd,sessionEndMinutes:compEnd+awards,events:tevs,flightTimes:[]};
 }
+// One row per EVENT. calcSessTiming() folds a combined cluster (e.g. Synchro
+// Men 3m + Synchro Women 3m run together) into a single timed unit on the
+// lead event, so reading t.events alone loses the partner event. Anything
+// that lists events by name or takes entries per event uses this instead:
+// each member comes back as its own event carrying the shared window.
+function timedEventRows(t,sess){
+  const own=(sess&&sess.events)||[];
+  const out=[];
+  ((t&&t.events)||[]).forEach(tev=>{
+    if(!tev._combined||!Array.isArray(tev._combinedMembers)){out.push(tev);return;}
+    tev._combinedMembers.forEach(id=>{
+      if(id===tev.id){out.push(tev);return;}
+      const m=own.find(e=>e.id===id);if(!m)return;
+      out.push(Object.assign({},m,{eventStartMinutes:tev.eventStartMinutes,eventEndMinutes:tev.eventEndMinutes,
+        evMin:tev.evMin,rawMin:tev.rawMin,_combinedPartner:true,_simul:tev._simul}));
+    });
+  });
+  return out;
+}
 // Blocks sort by start time. When two start at the same minute the one that RUNS
 // ALONGSIDE comes second, so it always reads as attached to its partner above it.
 function sessSortCmp(a,b){const d=Number(a.warmupStartMinutes)-Number(b.warmupStartMinutes);if(d)return d;return (a.parallel?1:0)-(b.parallel?1:0);}
@@ -3299,7 +3318,7 @@ function renderPreviewPanel(timed){
         return`<div class="mini-sess">
           <div class="mini-sess-hd"><div class="mini-dot" style="background:${hasF?'var(--red)':'var(--navy)'}"></div><span class="mini-sess-name">Session ${n}${hasF?' (Finals)':''}</span><span class="mini-sess-time">${f12(t.eventStartMinutes)}</span></div>
           <div class="mini-wu">Warm-up ${f12(t.warmupStartMinutes)}–${f12(t.warmupEndMinutes)}</div>
-          ${(t.events||[]).map(ev=>`<div class="mini-ev"><span class="mini-ev-name">${esc(evName(ev))}${ev.manualSplit&&!isPlatform(ev.apparatus)?' ÷':''}</span><span class="mini-ev-time">${f12(ev.eventStartMinutes)}</span></div>`).join('')}
+          ${timedEventRows(t,sess).map(ev=>`<div class="mini-ev"><span class="mini-ev-name">${esc(evName(ev))}${ev.manualSplit&&!isPlatform(ev.apparatus)?' ÷':''}</span><span class="mini-ev-time">${f12(ev.eventStartMinutes)}</span></div>`).join('')}
         </div>`;
       }).join('')}
       ${!sessions.length?`<div style="font-size:12px;color:var(--tx3);text-align:center;padding:24px">No sessions this day yet</div>`:''}
@@ -3576,7 +3595,7 @@ function buildHandoutDayHTML(day,timed,os){
       return`<tr class="hd-prac"><td class="hd-time">${f12(t.warmupStartMinutes)}<span class="hd-time-end">– ${f12(t.sessionEndMinutes)}</span></td><td><div class="hd-name">${esc(sess.title||'Practice')}${handoutAlongTag(sess,timed)}</div>${flights}${note?`<div class="hd-note">${esc(note)}</div>`:''}</td></tr>`;
     }
     const n=getSessNum(sess,timed);
-    const evs=(t.events||[]).map(ev=>`<div class="hd-ev"><span>${esc(evName(ev))}</span><span class="hd-ev-time">${f12(ev.eventStartMinutes)}</span></div>`).join('');
+    const evs=timedEventRows(t,sess).map(ev=>`<div class="hd-ev"><span>${esc(evName(ev))}</span><span class="hd-ev-time">${f12(ev.eventStartMinutes)}</span></div>`).join('');
     const wu=os.showWarmup!==false?`<div class="hd-wu">Warm-up ${f12(t.warmupStartMinutes)} – ${f12(t.warmupEndMinutes)}</div>`:'';
     const cnote=sessNoteFor(sess,os);
     return`<tr><td class="hd-time">${f12(t.eventStartMinutes)}<span class="hd-time-end">– ${f12(t.sessionEndMinutes)}</span></td><td><div class="hd-name">Session ${n}${handoutAlongTag(sess,timed)}${sessAwardsOn(sess)?' <span class="hd-awards">+ Awards</span>':''}</div>${cnote?`<div class="hd-note">${esc(cnote)}</div>`:''}${wu}${evs}</td></tr>`;
@@ -3698,7 +3717,7 @@ function buildEventsOnlyDaySection(day,timed){
   // by hand (e.g. "Open Training 6:30-7:15am") -- exactly the kind of time
   // text this report exists to leave out. A practice-flagged session is
   // still the common case, but this catches one that isn't, too.
-  sessions.forEach(sess=>{(sess.timing.events||[]).forEach(ev=>{
+  sessions.forEach(sess=>{timedEventRows(sess.timing,sess).forEach(ev=>{
     if(ev.style==='Individual'||ev.style==='Synchronized') events.push(ev);
   });});
   if(!events.length)return'';
@@ -3924,7 +3943,7 @@ async function exportMeetExcel(){
       }else{
         const n=getSessNum(sess,timed);
         aoa.push([f12(t.eventStartMinutes),f12(t.sessionEndMinutes),`Session ${n}${sessAwardsOn(sess)?' (+ Awards)':''}`,os.showWarmup!==false?`Warm-up ${f12(t.warmupStartMinutes)}–${f12(t.warmupEndMinutes)}`:'',fdur(t.sessionEndMinutes-t.warmupStartMinutes),sessNoteFor(sess,os)]);
-        (t.events||[]).forEach(ev=>aoa.push([f12(ev.eventStartMinutes),'','','  '+evName(ev)+(entryValue(ev)?` — ${entryValue(ev)} divers`:''),'','']));
+        timedEventRows(t,sess).forEach(ev=>aoa.push([f12(ev.eventStartMinutes),'','','  '+evName(ev)+(entryValue(ev)?` — ${entryValue(ev)} divers`:''),'','']));
       }
     });
     if(!ds.length)aoa.push(['(nothing scheduled)']);
@@ -4405,7 +4424,7 @@ function renderEntriesPanel(timed){
       lastDayId=day.id;
     }
     rowsHtml+=`<tr class="feg-sess-row ${hasFinals?'finals':''}" data-sess-id="${sess.id}"><td colspan="9"><span class="feg-sess-badge ${hasFinals?'final':'prelim'}">${hasFinals?'Finals':sess.events.some(e=>e.round==='Prelim')?'Prelims':sess.events.some(e=>e.round==='Qualifier')?'Qualifier':'Session'}</span> Session ${n} <span class="feg-sess-time">${f12(t.eventStartMinutes)} – ${f12(t.sessionEndMinutes)}</span></td></tr>`;
-    (t.events||[]).forEach(ev=>{
+    timedEventRows(t,sess).forEach(ev=>{
       const split=ev.manualSplit&&!isPlatform(ev.apparatus);
       const dur=calcEvDur(ev);
       const isFinal=ev.round==='Final';
@@ -4523,7 +4542,7 @@ function surgicalUpdateEntryTimes(){
     const hdr=panel.querySelector(`tr.feg-sess-row[data-sess-id="${sid}"] .feg-sess-time`);
     if(hdr)hdr.textContent=`${f12(t.eventStartMinutes)} – ${f12(t.sessionEndMinutes)}`;
     // Update each event row's "Runs" window cell
-    (t.events||[]).forEach(ev=>{
+    timedEventRows(t,sess).forEach(ev=>{
       const row=panel.querySelector(`tr[data-ev-id="${ev.id}"][data-sess-id="${sid}"]`);
       if(!row)return;
       const win=row.querySelector('.feg-window');
@@ -5304,7 +5323,7 @@ function renderPresentation(timed){
     const name=isPrac?(sess.title||'Practice'):'Session '+getSessNum(sess,timed);
     const detail=isPrac
       ?((t.flightTimes||[]).map(f=>`${esc(f.name)} ${f12(f.startMinutes)}–${f12(f.endMinutes)}`).join('  ·  '))
-      :(t.events||[]).map(ev=>esc(evName(ev))).join('  ·  ');
+      :timedEventRows(t,sess).map(ev=>esc(evName(ev))).join('  ·  ');
     return`<div class="pr-row ${isPrac?'prac':''}">
       <div class="pr-time">${f12(isPrac?t.warmupStartMinutes:t.eventStartMinutes)}<span class="pr-end">– ${f12(t.sessionEndMinutes)}</span></div>
       <div class="pr-body"><div class="pr-name">${esc(name)}${isParallel(sess)?' <span class="pr-along">SAME TIME</span>':''}${sessAwardsOn(sess)?' <span class="pr-awards">+ AWARDS</span>':''}</div>${detail?`<div class="pr-detail">${detail}</div>`:''}</div>
