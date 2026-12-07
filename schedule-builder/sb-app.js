@@ -3575,7 +3575,7 @@ const HANDOUT_CSS=`
   .hd-along{display:inline-block;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:#0A6E8C;background:#E3F4FA;border:1px solid #B9E2F0;border-radius:5px;padding:1px 6px;margin-left:6px;vertical-align:middle}
   .hd-foot{margin-top:14px;display:flex;justify-content:space-between;font-size:10px;color:#94A3B8}
   .hd-print{position:fixed;top:12px;right:12px;background:#171F69;color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:13px;font-weight:700;cursor:pointer;font-family:'Inter',sans-serif}
-  @media print{.hd-print{display:none}body{padding:0}@page{margin:12mm}}`;
+  @media print{.hd-print{display:none}body{padding:12mm;-webkit-box-decoration-break:clone;box-decoration-break:clone}@page{margin:0}}`;
 // Printed schedules must say out loud that two things share the window, or a
 // coach reading the page assumes the pool closed for the meeting.
 function handoutAlongTag(sess,timed){
@@ -6745,7 +6745,10 @@ html,body{background:#fff;font-family:'Inter',system-ui,sans-serif;color:#1a1c2e
 .pp-ft{display:flex;justify-content:space-between;align-items:center;padding:8px 22px;border-top:2px solid var(--navy);font-size:9px;font-weight:600;color:var(--gray);margin-top:auto}
 .pp-ft-l{color:var(--navy);font-weight:700}
 .pp-ft-r{color:var(--gray);font-style:italic}
-@page{size:letter portrait;margin:0.4in}
+/* Zero page margin so the browser has nowhere to print its own header and
+   footer (date, title, about:blank, page count). The 0.4in breathing room
+   moves inside each page and repeats on every printed sheet. */
+@page{size:letter portrait;margin:0}
 @media screen{
   body{background:#E9ECF2;padding:20px}
   .pp-page{max-width:760px;margin:0 auto 20px;border-radius:8px;box-shadow:0 2px 16px rgba(23,31,105,.12)}
@@ -6754,6 +6757,7 @@ html,body{background:#fff;font-family:'Inter',system-ui,sans-serif;color:#1a1c2e
   *{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
   .pp-sess,.pp-prac{break-inside:avoid;page-break-inside:avoid}
   .pp-day-hd{break-after:avoid;page-break-after:avoid}
+  .pp-page{padding:0.4in;-webkit-box-decoration-break:clone;box-decoration-break:clone}
 }`;
   w.document.write(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${meetName}</title>${fontLink}<style>${css}</style></head><body>${reportHTML}
 <script>
