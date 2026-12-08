@@ -18,7 +18,7 @@ const fmt = n => Number(n || 0).toLocaleString('en-US');
 const sum = a => a.reduce((s, x) => s + (x || 0), 0);
 
 const KEY = 'usad.bs.report';
-const DEFAULTS = {page: 'areas', level: 0, layout: 'grid', counts: ['comp', 'coaches', 'clubs'],
+const DEFAULTS = {page: 'areas', level: 0, layout: 'summary', counts: ['comp', 'coaches', 'clubs'],
                   age: false, gender: false, boards: false, maps: true, clubNames: false, share: false,
                   routes: true, athletes: true, eachMeet: false, even: false, change: false, cmp26: false, cmp25: false,
                   area: null, choiceStage: 'Regionals', choiceYear: null, choiceStages: null, choiceSeasons: null, cAge: true, cGender: true, cAreas: true, cFlows: true};
@@ -29,7 +29,19 @@ function state(){
   try { o = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch(e){ o = {}; }
   ST = Object.assign({}, DEFAULTS, o);
   if (!Array.isArray(ST.counts)) ST.counts = DEFAULTS.counts.slice();
+  // Summary arrived 2026-12-07 during the CCE meeting: open on it once.
+  if (!ST.sumSeen){ ST.layout = 'summary'; ST.sumSeen = true; try { localStorage.setItem(KEY, JSON.stringify(ST)); } catch(e){} }
   return ST;
+}
+/* The Summary layout: one dense card per area, the way the hand-made region
+   report of Nov 2026 read. Every count with its share of the total, Competition
+   Athletes by age (boys / girls) and event entries by board and age group,
+   whatever the switches say. Writes still go to the saved state. */
+const SUMMARY = {counts: ['comp', 'coaches', 'clubs', 'members'], share: true, age: true, gender: true, boards: true,
+                 maps: true, clubNames: false, even: false, routes: true, athletes: true};
+function view(S){
+  if (S.layout !== 'summary') return S;
+  return new Proxy(S, {get: (t, k) => Object.prototype.hasOwnProperty.call(SUMMARY, k) ? SUMMARY[k] : t[k]});
 }
 function save(){ try { localStorage.setItem(KEY, JSON.stringify(ST)); } catch(e){} }
 
@@ -358,6 +370,9 @@ function stripHtml(S, levels, typed, hasBase){
   else rows = `
     <div class="bsr-row"><span class="bsr-lbl">Also show</span>${flag('eachMeet', 'Each meet')}${flag('share', 'Share of total')}
       <span class="bsr-lbl gap">Compare with</span>${flag('cmp26', '2026 season')}${flag('cmp25', '2025 season')}</div>`;
+  if (S.layout === 'summary' && (S.page === 'areas' || S.page === 'structure') && !S.area) rows = `
+    <div class="bsr-row"><span class="bsr-hint">Summary shows every ${S.page === 'structure' ? 'region and zone' : one(api.tierName(S.level))} with Competition Athletes, coaches, clubs and all members (share of the total), athletes by age as boys / girls, and event entries by board and age group. Pick Grid or Table to choose what to show.</span>
+      ${hasBase && S.page === 'areas' ? `<span class="bsr-lbl gap">Also show</span>${flag('change', 'Change since the start')}` : ''}</div>`;
   if (S.page === 'areas' && S.area) rows = `
     <div class="bsr-row"><button class="bsr-btn" id="bsrBack">&larr; All ${esc(api.tierName(S.level).toLowerCase())}</button>
       <button class="bsr-btn" id="bsrPacket">Print every ${esc(one(api.tierName(S.level)))}</button></div>`;
@@ -365,8 +380,9 @@ function stripHtml(S, levels, typed, hasBase){
     <div class="bsr-row">
       <span class="bsr-lbl">Show</span>${seg('data-bsr-page', pages, cur)}
       ${['choice', 'foreign', 'hp'].includes(S.page) ? '' : `<span class="bsr-lbl">Season</span><select class="bsr-sel" id="bsrYear">${years.map(y => `<option value="${y}" ${y === api.year() ? 'selected' : ''}>${esc(api.yearLabel(y))}</option>`).join('')}</select>`}
-      <span class="bsr-lbl">Layout</span>${seg('data-bsr-layout', [['grid', 'Grid'], ['table', 'Table']], S.layout)}
+      <span class="bsr-lbl">Layout</span>${seg('data-bsr-layout', [['summary', 'Summary'], ['grid', 'Grid'], ['table', 'Table']], S.layout)}
       <span class="bsr-grow"></span>
+      <button class="bsr-btn${LIVE && !LIVE.closed ? ' on' : ''}" id="bsrLive" title="Opens this report in its own window for the big screen. It redraws by itself as you change the map, on any tab.">Live screen</button>
       <button class="bsr-btn" id="bsrFile" title="One file with this page only, to send or post. It opens in any browser and holds nothing else.">Save as a file</button>
       <button class="bsr-btn" id="bsrCsv">Spreadsheet</button>
       <button class="bsr-btn prim" id="bsrPrint">Print or PDF</button>
@@ -389,17 +405,21 @@ function html(){
   if (!levels.includes(S.level)) S.level = levels[0];
   if (S.page === 'choice') return choicePage(S, levels);
   if (S.page === 'foreign' || S.page === 'hp') return statusPage(S, levels);
-  if (S.page !== 'areas') return pathwayPage(S, levels);
+  if (S.page !== 'areas') return pathwayPage(view(S), levels);
   const D = build(S.level);
   if (S.area && (S.area.L !== S.level || !D.areas[S.area.gi])) S.area = null;
   if (S.area){
     const list = PACKET ? D.areas : [D.areas[S.area.gi]], meets = meetsNow();
     return `<div class="bsr">${stripHtml(S, levels, D.typed)}${list.map(A => areaPage(D, A, meets)).join('')}</div>`;
   }
+  return areasHtml(view(S), levels, D);
+}
+function areasHtml(S, levels, D, sectionOnly){
+  const api = B();
   const shown = shownCounts(D, S), maxOf = {};
   shown.forEach(C => { maxOf[C.k] = Math.max(1, ...D.areas.map(A => D.value(A, C.k))); });
   const totals = shown.map(C => `<div class="bsr-total"><b>${fmt(D.total(C.k))}</b><span>${esc(D.label(C.k))}</span></div>`).join('');
-  const genderKey = (S.gender && D.cath && (S.age || S.layout === 'grid'))
+  const genderKey = (S.gender && D.cath && (S.age || S.layout !== 'table'))
     ? `<span class="bsr-key"><i style="background:${GCOL.b}"></i>Boys<i style="background:${GCOL.g}"></i>Girls<i style="background:${GCOL.u}"></i>Not known</span>` : '';
   const notes = ['Members are counted in the county of their home ZIP code.',
                  'A club is counted in every area where it has members.',
@@ -410,6 +430,9 @@ function html(){
       const names = [...A.cl].map(D.clubName).filter(Boolean).sort((a, b) => a.localeCompare(b));
       return `<div class="bsr-clubrow"><b><span class="bsr-badge sm" style="--c:${A.color}">${esc(A.badge)}</span>${esc(A.name)}</b><p>${names.map(esc).join(' &middot; ') || 'None'}</p></div>`; }).join('')}</section>` : '';
   const dense = S.layout !== 'table' && (S.age || S.gender || S.boards);
+  const grid = S.layout === 'table' ? tableHtml(D, S) : `<div class="bsr-grid" style="--pc:${D.n <= 6 ? 3 : 4};--lc:${D.n <= 6 ? 3 : (D.n <= 8 ? 4 : 6)}">${D.areas.map(A => cardHtml(D, A, S, maxOf)).join('')}</div>`;
+  if (sectionOnly) return `<div class="bsr-page dense bsr-sect">${headHtml(`${fmt(D.n)} ${esc(api.tierName(D.L))}`, 'Membership')}
+      <div class="bsr-totals row">${totals}</div>${genderKey}${grid}<p class="bsr-foot">${notes.join(' ')}</p></div>`;
   return `<div class="bsr">${stripHtml(S, levels, D.typed, !!D.base)}
     <div class="bsr-page${dense ? ' dense' : ''}"><div class="bsr-main">
       <div class="bsr-lead">
@@ -418,7 +441,7 @@ function html(){
       </div>
       <div class="bsr-cards">
       ${genderKey}
-      ${S.layout === 'table' ? tableHtml(D, S) : `<div class="bsr-grid" style="--pc:${D.n <= 6 ? 3 : 4};--lc:${D.n <= 6 ? 3 : (D.n <= 8 ? 4 : 6)}">${D.areas.map(A => cardHtml(D, A, S, maxOf)).join('')}</div>`}
+      ${grid}
       <p class="bsr-foot">${notes.join(' ')}</p>
       </div>
       </div>${clubSec}
@@ -950,7 +973,10 @@ function pathwayPage(S, levels){
     notes = ['Event entries are projected for this structure. An entry is one athlete in one event.']
       .concat(S.athletes ? ['Athletes are estimated from the number of events each athlete entered.'] : []);
   }
-  return `<div class="bsr">${strip}<div class="bsr-page">${headHtml(title, chain)}${body}<p class="bsr-foot">${notes.join(' ')}</p></div></div>`;
+  // Summary: after the meets, one page per level with a card for every area.
+  const sects = (S.layout === 'summary' && S.page === 'structure')
+    ? levels.filter(L => api.groupCountAt(L) > 1).map(L => { try { return areasHtml(S, levels, build(L), true); } catch(e){ console.error('summary level', L, e); return ''; } }).join('') : '';
+  return `<div class="bsr">${strip}<div class="bsr-page">${headHtml(title, chain)}${body}<p class="bsr-foot">${notes.join(' ')}</p></div>${sects}</div>`;
 }
 
 function wire(root){
@@ -1016,7 +1042,11 @@ function wire(root){
     const T = pathwayTable(P, S);
     saveCsv([T.head].concat(T.rows, T.totals ? [T.totals] : []), `${S.page}-${String(B().yearLabel()).slice(0, 4)}.csv`);
   });
-  // Fit each small map to its own area.
+  const lv = root.querySelector('#bsrLive'); if (lv) lv.addEventListener('click', () => { openLive(); lv.classList.add('on'); });
+  fitMinis(root);
+}
+/* Fit each small map to its own area. */
+function fitMinis(root){
   root.querySelectorAll('svg[data-fit]').forEach(svg => {
     try {
       const b = svg.getBBox();
@@ -1024,6 +1054,53 @@ function wire(root){
         svg.setAttribute('viewBox', `${(b.x - p).toFixed(1)} ${(b.y - p).toFixed(1)} ${(b.width + 2*p).toFixed(1)} ${(b.height + 2*p).toFixed(1)}`); }
     } catch(e){}
   });
+}
+
+/* ---------- live screen ----------
+   The report in a window of its own, for the projector or a second screen.
+   This window redraws it every second or so from the map as it is now, so it
+   follows every county moved on the Map tab without anyone touching it. It
+   shows whatever page and layout the Reports tab is set to. */
+let LIVE = null, LIVE_LAST = '', LIVE_T = null;
+function liveBody(){
+  const d = document.createElement('div');
+  const was = PACKET; PACKET = false;
+  try { d.innerHTML = html(); } finally { PACKET = was; }
+  d.querySelectorAll('.bsr-strip').forEach(x => x.remove());
+  const r = d.querySelector('.bsr');
+  return r ? r.innerHTML : d.innerHTML;
+}
+function liveTick(){
+  if (!LIVE || LIVE.closed){ clearInterval(LIVE_T); LIVE_T = null; LIVE = null; const b = document.getElementById('bsrLive'); if (b) b.classList.remove('on'); return; }
+  let h;
+  try { h = liveBody(); } catch(e){ console.error('live screen', e); return; }
+  if (h === LIVE_LAST) return;
+  const box = LIVE.document.getElementById('live'); if (!box) return;
+  LIVE_LAST = h; box.innerHTML = h; fitMinis(box);
+  const t = LIVE.document.getElementById('liveAt');
+  if (t) t.textContent = 'Updated ' + new Date().toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit', second: '2-digit'});
+}
+function openLive(){
+  if (LIVE && !LIVE.closed){ LIVE.focus(); return; }
+  LIVE = window.open('', 'bsr-live', 'width=1600,height=1000');
+  if (!LIVE){ alert('The browser blocked the new window. Allow pop-ups for this page and press Live screen again.'); return; }
+  LIVE.document.open();
+  LIVE.document.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Live - Boundary Studio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>body{margin:0;background:#f4f6fa}${CSS}
+.bsr-card.go{cursor:default}.bsr-page{max-width:none}.bsr{padding:12px 16px 30px}
+.live-bar{position:sticky;top:0;z-index:5;display:flex;gap:14px;align-items:center;padding:6px 16px;background:#171f69;color:#fff;font:600 13px Inter,system-ui,sans-serif}
+.live-bar i{width:9px;height:9px;border-radius:50%;background:#3ddc84;display:inline-block;margin-right:6px;animation:lp 2s infinite}
+@keyframes lp{50%{opacity:.35}}.live-bar span{opacity:.75;font-weight:500}.live-bar .g{flex:1}
+.live-bar button{font:inherit;font-size:12px;background:rgba(255,255,255,.14);color:#fff;border:0;border-radius:5px;padding:4px 10px;cursor:pointer}
+</style></head><body><div class="live-bar"><b><i></i>Live</b><span>Follows the map in Boundary Studio as it changes</span><span class="g"></span><span id="liveAt"></span>
+<button onclick="document.body.style.zoom=(parseFloat(document.body.style.zoom||1)-0.1).toFixed(2)">A&minus;</button><button onclick="document.body.style.zoom=(parseFloat(document.body.style.zoom||1)+0.1).toFixed(2)">A+</button>
+<button onclick="document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()">Full screen</button></div>
+<div class="bsr" id="live"></div></body></html>`);
+  LIVE.document.close();
+  LIVE_LAST = '';
+  liveTick();
+  if (!LIVE_T) LIVE_T = setInterval(liveTick, 1200);
 }
 
 /* One file holding this page and nothing else: no scripts, no data files, no
@@ -1063,6 +1140,9 @@ const CSS = `
 .bsr-chip:disabled{opacity:.4;cursor:default}
 .bsr-btn{border:1px solid #cdd6e4;background:#fff;border-radius:7px;padding:7px 14px;font:inherit;font-size:13px;font-weight:700;color:var(--ink);cursor:pointer}
 .bsr-btn.prim{background:var(--ink);border-color:var(--ink);color:#fff}
+.bsr-btn.on{border-color:#16a34a;color:#15803d;background:#effaf3}
+.bsr-page + .bsr-page.bsr-sect{margin-top:18px}
+.bsr-sect .bsr-totals.row{margin:6px 0 14px}
 .bsr-page{background:#fff;border:1px solid var(--line);border-radius:12px;padding:26px 30px 22px;max-width:1280px;margin:0 auto}
 .bsr-head{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;border-bottom:3px solid var(--ink);padding-bottom:10px;margin-bottom:16px}
 .bsr-head h1{font-family:'Barlow Condensed',Inter,sans-serif;font-size:38px;line-height:1;font-weight:700;color:var(--ink);margin:0 0 6px;letter-spacing:.01em}
