@@ -524,6 +524,86 @@ function openRenumber(L){
 }
 window._bsRenumber = openRenumber;
 
+/* ---------- zone board (Mike, 2026-12-07) ----------
+   Working out which neighbouring regions make a zone. One column per zone,
+   one tile per region with its counts; drag a region into another zone and
+   the zone totals, the map behind and the reports change at once. Each move
+   is one Undo step. Works for any level above the first. */
+function openZoneBoard(k){
+  k = (k == null ? Math.max(1, S.tierView) : k) | 0;
+  if (k < 1 || !S.levels[k]) return;
+  const ov = document.createElement('div');
+  ov.className = 'bsrn-ov bszb-ov';
+  ov.innerHTML = `<style>
+.bsrn-ov{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:10000;display:flex;align-items:center;justify-content:center;font-family:Inter,system-ui,sans-serif}
+.bszb{background:#fff;border-radius:12px;padding:18px 20px;width:min(1500px,97vw);max-height:94vh;overflow:auto;box-shadow:0 20px 50px rgba(0,0,0,.3)}
+.bszb h2{margin:0 0 4px;font-size:20px;color:#171f69}.bszb>p{margin:0 0 12px;color:#5a6480;font-size:13.5px}
+.bszb-cols{display:grid;grid-template-columns:repeat(var(--n),minmax(190px,1fr));gap:10px}
+.bszb-col{background:#f4f6fa;border-radius:10px;padding:8px;min-height:180px;border:2px dashed transparent}
+.bszb-col.over{border-color:#171f69;background:#e8ecf8}
+.bszb-hd{padding:4px 4px 8px}.bszb-hd h3{margin:0;font-size:15px;color:#171f69}
+.bszb-hd .tt{display:grid;grid-template-columns:repeat(4,1fr);gap:2px;margin-top:6px}
+.bszb-hd .tt div{background:#fff;border-radius:6px;padding:4px 5px}.bszb-hd .tt b{display:block;font-size:15px;color:#171f69}.bszb-hd .tt span{font-size:10px;color:#5a6480}
+.bszb-hd .pc{font-size:11px;color:#5a6480;margin-top:4px}.bszb-hd .pc.hi{color:#b91c1c;font-weight:700}.bszb-hd .pc.lo{color:#b45309;font-weight:700}
+.bszb-t{background:#fff;border-left:5px solid var(--c);border-radius:8px;padding:7px 9px;margin-top:6px;cursor:grab;user-select:none;box-shadow:0 1px 2px rgba(16,24,40,.1)}
+.bszb-t.drag{opacity:.4}.bszb-t .nm{font-weight:700;color:#171f69;font-size:13.5px}.bszb-t .wh{font-size:11px;color:#5a6480}
+.bszb-t .ct{font-size:12px;color:#1c2540;margin-top:3px}.bszb-t .ct b{color:#171f69}
+.bszb-f{display:flex;gap:10px;justify-content:flex-end;margin-top:14px;align-items:center}.bszb-f .grow{flex:1;font-size:12.5px;color:#5a6480}
+.bszb-f button{font:inherit;font-size:14px;font-weight:700;border-radius:7px;padding:8px 16px;cursor:pointer;border:1px solid #cdd6e4;background:#fff;color:#171f69}
+.bszb-f .prim{background:#171f69;color:#fff;border-color:#171f69}
+</style><div class="bszb" role="dialog"><h2></h2><p></p><div class="bszb-cols" id="bszbC"></div>
+<div class="bszb-f"><span class="grow" id="bszbMsg"></span><button id="bszbUndo">Undo last move</button><button class="prim" id="bszbDone">Done</button></div></div>`;
+  document.body.appendChild(ov);
+  const C = ov.querySelector('#bszbC');
+  const fmtN = v => Number(v || 0).toLocaleString('en-US');
+  let moves = 0;
+  const draw = () => {
+    const L = S.levels[k], D = window.BSReport.build(k - 1), up = singulariseLevel(tierName(k)) || 'Group', down = tierName(k - 1);
+    ov.querySelector('h2').textContent = `Put ${down} into ${tierName(k)}`;
+    ov.querySelector('.bszb>p').textContent = `Drag a ${(singulariseLevel(down) || 'area').toLowerCase()} into another ${up.toLowerCase()}. Totals, the map and the reports change as you go. Percent is against an even split.`;
+    const stOf = {}; (S.geo && S.geo.counties || []).forEach(c => { stOf[c.f] = c.st; });
+    const TGd = tierGroupsAt(k - 1), st = D.areas.map(() => new Map());
+    for (const [f, ri] of Object.entries(S.assign)){ if (ri == null || ri < 0 || ri >= S.regions.length) continue;
+      const ci = TGd.of[ri], s2 = stOf[f]; if (ci == null || !s2) continue; st[ci].set(s2, (st[ci].get(s2) || 0) + 1); }
+    const where = ci => [...st[ci].entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(e => e[0]).join(', ');
+    const nG = L.groups.length;
+    const tot = {comp: D.total('comp'), coaches: D.total('coaches'), members: D.total('members')};
+    C.style.setProperty('--n', nG);
+    C.innerHTML = L.groups.map((g, gi) => {
+      const kids = D.areas.filter(A => L.of[A.gi] === gi);
+      const v = key => kids.reduce((a, A) => a + (D.value(A, key) || 0), 0);
+      const clubs = new Set(); kids.forEach(A => A.cl.forEach(i => clubs.add(i)));
+      const comp = v('comp'), even = tot.comp / nG, pct = even ? Math.round(100 * (comp - even) / even) : 0;
+      return `<div class="bszb-col" data-g="${gi}"><div class="bszb-hd"><h3>${esc(g.name)}</h3>
+        <div class="tt"><div><b>${fmtN(comp)}</b><span>${esc(D.label('comp'))}</span></div><div><b>${fmtN(v('coaches'))}</b><span>Coaches</span></div><div><b>${fmtN(clubs.size)}</b><span>Clubs</span></div><div><b>${fmtN(v('members'))}</b><span>All members</span></div></div>
+        <div class="pc ${pct > 15 ? 'hi' : pct < -15 ? 'lo' : ''}">${pct === 0 ? 'Even split' : (pct > 0 ? '+' : '') + pct + '% vs even split'} &middot; ${kids.length} ${esc(kids.length === 1 ? (singulariseLevel(down) || '').toLowerCase() : down.toLowerCase())}</div></div>
+        ${kids.map(A => `<div class="bszb-t" draggable="true" data-c="${A.gi}" style="--c:${A.color}"><div class="nm">${esc(A.name)}</div><div class="wh">${esc(where(A.gi))}</div>
+          <div class="ct"><b>${fmtN(D.value(A, 'comp'))}</b> athl &middot; <b>${fmtN(D.value(A, 'coaches'))}</b> coaches &middot; <b>${fmtN(A.cl.size)}</b> clubs</div></div>`).join('')}</div>`;
+    }).join('');
+    ov.querySelector('#bszbUndo').disabled = !moves;
+  };
+  let from = null;
+  C.addEventListener('dragstart', e => { const t = e.target.closest('.bszb-t'); if (!t) return; from = +t.dataset.c; t.classList.add('drag'); try { e.dataTransfer.setData('text/plain', String(from)); } catch(_){} });
+  C.addEventListener('dragend', () => { from = null; C.querySelectorAll('.over,.drag').forEach(x => x.classList.remove('over', 'drag')); });
+  C.addEventListener('dragover', e => { const col = e.target.closest('.bszb-col'); if (!col || from == null) return; e.preventDefault();
+    C.querySelectorAll('.over').forEach(x => x.classList.remove('over')); col.classList.add('over'); });
+  C.addEventListener('drop', e => { const col = e.target.closest('.bszb-col'); if (!col || from == null) return; e.preventDefault();
+    const g = +col.dataset.g, ci = from; from = null; const L = S.levels[k];
+    if (L.of[ci] === g){ draw(); return; }
+    pushUndo(); L.of[ci] = g; S.dirty = true; S._uKey = null; moves++;
+    try { tallyInvalidate(); repaintAll(); refreshHistoryButtons(); atlasStatus(); renderNumbers(); } catch(err){ console.warn(err); }
+    const m = ov.querySelector('#bszbMsg'); if (m) m.textContent = `Moved. ${moves} change${moves === 1 ? '' : 's'} so far; Undo on the map steps back one at a time.`;
+    draw(); });
+  const close = () => { ov.remove(); document.removeEventListener('keydown', key); try { renderPanel(); } catch(e){} };
+  const key = e => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', key);
+  ov.addEventListener('click', e => { if (e.target === ov) close(); });
+  ov.querySelector('#bszbDone').onclick = close;
+  ov.querySelector('#bszbUndo').onclick = () => { if (!moves) return; moves--; doUndo(); draw(); };
+  draw();
+}
+window._bsZoneBoard = openZoneBoard;
+
 /* ---------- tallies ---------- */
 /* ============================================================================
    INCREMENTAL TALLIES
@@ -9884,7 +9964,8 @@ function atlasMapHtml(){
   const yearOpts = [['y24','2024'],['y25','2025'],['y26','2026 YTD']].map(([k,l]) => `<option value="${k}" ${S.year===k?'selected':''}>${l}</option>`).join('');
   const addBtn = (tv === 0 ? `<button class="atl-link" id="bsAddRegion">+ Add ${esc(tierLabel)}</button>`
                           : `<button class="atl-link bs-addgrp" data-lvl="${tv}">+ Add ${esc(tierLabel)}</button>`)
-    + (groupCountAt(tv) > 1 ? ` <button class="atl-link" onclick="window._bsRenumber(${tv})" title="Drag the areas into a new order; numbers follow">Renumber…</button>` : '');
+    + (groupCountAt(tv) > 1 ? ` <button class="atl-link" onclick="window._bsRenumber(${tv})" title="Drag the areas into a new order; numbers follow">Renumber…</button>` : '')
+    + (tv >= 1 ? ` <button class="atl-link" onclick="window._bsZoneBoard(${tv})" title="Drag ${esc(tierName(tv-1).toLowerCase())} between ${esc(tierName(tv).toLowerCase())} with live totals">Group on a board…</button>` : '');
   return `
     <aside class="atl-rail">
       <div class="atl-rail-top">
