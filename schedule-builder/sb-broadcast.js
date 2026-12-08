@@ -357,11 +357,11 @@ function setBcastStdBreaks(sessId, evId) {
     cascadeSession(s, sess.id);
   });
 }
-const BCAST_OWN_LABEL = { espn: 'ESPN', usad: 'USA Diving', split: 'Split' };
+const BCAST_OWN_LABEL = { espn: 'Network', usad: 'USA Diving', split: 'Split' };
 function brkOwnText(r) {
   if (!r || !r.inv) return '';
   if (!r.inv.comm) return 'In-house';
-  if (r.inv.own === 'split') return `Commercial \u00b7 USA Diving ${bmmss(r.inv.usadSec)}, ESPN ${bmmss(r.durSec - r.inv.usadSec)}`;
+  if (r.inv.own === 'split') return `Commercial \u00b7 USA Diving ${bmmss(r.inv.usadSec)}, Network ${bmmss(r.durSec - r.inv.usadSec)}`;
   return 'Commercial \u00b7 ' + BCAST_OWN_LABEL[r.inv.own];
 }
 // The two switches under a break: what kind it is and, if commercial, whose.
@@ -398,7 +398,7 @@ function renderBcastInvBox(sess, rows) {
     ${t ? `<div class="bc-sum">
       <div><span class="bc-sum-l">Commercial time</span><span class="bc-sum-v">${t.units} units \u00b7 ${bmmss(t.total)}</span></div>
       <div><span class="bc-sum-l">USA Diving ${t.pct}%</span><span class="bc-sum-v ${t.usad !== t.target ? 'up' : ''}">${+t.usadUnits.toFixed(2)} of ${t.targetUnits} units \u00b7 ${bmmss(t.usad)}</span></div>
-      <div><span class="bc-sum-l">ESPN ${100 - t.pct}%</span><span class="bc-sum-v">${+((t.total - t.usad) / t.unit).toFixed(2)} of ${t.units - t.targetUnits} units \u00b7 ${bmmss(t.espn)}</span></div>
+      <div><span class="bc-sum-l">Network ${100 - t.pct}%</span><span class="bc-sum-v">${+((t.total - t.usad) / t.unit).toFixed(2)} of ${t.units - t.targetUnits} units \u00b7 ${bmmss(t.espn)}</span></div>
     </div>` : `<span class="bc-hint">No break in this block is marked commercial yet. Mark them on the breaks below and under each event.</span>`}
     ${t ? t.flags.map(f => `<span class="bc-hint warn">${esc(f)}</span>`).join('') : ''}
     ${offStd.map(x => `<span class="bc-hint warn">${esc(evName(x.e))}: commercial breaks are after ${x.off.cur.length ? 'rounds ' + bcRoundList(x.off.cur) : 'no rounds'}; the standard is after rounds ${bcRoundList(x.off.std)}. <button type="button" class="bc-dp ghost" onclick="setBcastStdBreaks('${sess.id}','${x.e.id}')">Use the standard rounds</button></span>`).join('')}
@@ -1851,7 +1851,7 @@ function renderBcastSheet(timedSessions, opts) {
         <span class="bcs-day">${day ? esc(fullDate(day.date)) : ''}</span>
         <span class="bcs-win">${bclockShort(rows[0].startSec)} – ${bclockShort(rows[rows.length - 1].endSec)} · ${bsec(total)}</span>
       </div>
-      ${(() => { const iv = forCoaches ? null : bcastInventoryOf(rows); return iv ? `<div class="bcs-inv" style="font-size:9.5px;font-weight:600;margin:2px 0 4px">Commercial time ${iv.units} \u00d7 ${iv.unit}s units (${bmmss(iv.total)}) \u00b7 USA Diving ${+iv.usadUnits.toFixed(2)} units (${bmmss(iv.usad)}) \u00b7 ESPN ${+((iv.total - iv.usad) / iv.unit).toFixed(2)} units (${bmmss(iv.espn)})</div>` : ''; })()}
+      ${(() => { const iv = forCoaches ? null : bcastInventoryOf(rows); return iv ? `<div class="bcs-inv" style="font-size:9.5px;font-weight:600;margin:2px 0 4px">Commercial time ${iv.units} \u00d7 ${iv.unit}s units (${bmmss(iv.total)}) \u00b7 USA Diving ${+iv.usadUnits.toFixed(2)} units (${bmmss(iv.usad)}) \u00b7 Network ${+((iv.total - iv.usad) / iv.unit).toFixed(2)} units (${bmmss(iv.espn)})</div>` : ''; })()}
       <table class="bcs-tbl">
         <thead><tr><th>Time</th><th></th><th>Element</th><th>Per</th><th>Duration</th>${showCues ? '<th>PA announcement</th>' : ''}</tr></thead>
         <tbody>${body}</tbody>
