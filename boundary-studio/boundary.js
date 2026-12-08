@@ -542,7 +542,7 @@ function openZoneBoard(k){
 .bszb-col{background:#f4f6fa;border-radius:10px;padding:8px;min-height:180px;border:2px dashed transparent}
 .bszb-col.over{border-color:#171f69;background:#e8ecf8}
 .bszb-hd{padding:4px 4px 8px}.bszb-hd h3{margin:0;font-size:15px;color:#171f69}
-.bszb-hd .tt{display:grid;grid-template-columns:repeat(4,1fr);gap:2px;margin-top:6px}
+.bszb-hd .tt{display:grid;grid-template-columns:repeat(2,1fr);gap:2px;margin-top:6px}
 .bszb-hd .tt div{background:#fff;border-radius:6px;padding:4px 5px}.bszb-hd .tt b{display:block;font-size:15px;color:#171f69}.bszb-hd .tt span{font-size:10px;color:#5a6480}
 .bszb-hd .pc{font-size:11px;color:#5a6480;margin-top:4px}.bszb-hd .pc.hi{color:#b91c1c;font-weight:700}.bszb-hd .pc.lo{color:#b45309;font-weight:700}
 .bszb-t{background:#fff;border-left:5px solid var(--c);border-radius:8px;padding:7px 9px;margin-top:6px;cursor:grab;user-select:none;box-shadow:0 1px 2px rgba(16,24,40,.1)}
@@ -599,7 +599,7 @@ function openZoneBoard(k){
   document.addEventListener('keydown', key);
   ov.addEventListener('click', e => { if (e.target === ov) close(); });
   ov.querySelector('#bszbDone').onclick = close;
-  ov.querySelector('#bszbUndo').onclick = () => { if (!moves) return; moves--; doUndo(); draw(); };
+  ov.querySelector('#bszbUndo').onclick = () => { if (!moves) return; moves--; doUndo(); const m = ov.querySelector('#bszbMsg'); if (m) m.textContent = 'Undone.'; draw(); };
   draw();
 }
 window._bsZoneBoard = openZoneBoard;
