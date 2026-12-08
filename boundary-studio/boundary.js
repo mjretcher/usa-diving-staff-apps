@@ -541,6 +541,10 @@ function openZoneBoard(k){
 .bszb-cols{display:grid;grid-template-columns:repeat(var(--n),minmax(190px,1fr));gap:10px}
 .bszb-col{background:#f4f6fa;border-radius:10px;padding:8px;min-height:180px;border:2px dashed transparent}
 .bszb-col.over{border-color:#171f69;background:#e8ecf8}
+.bszb-col.near{border-color:#16a34a;background:#effaf3}.bszb-col.far{opacity:.45}
+.bszb-map{display:block;width:100%;height:110px;margin:6px 0 2px}
+.bszb .geo{font-size:11.5px;font-weight:700;margin-top:2px;color:#5a6480}.bszb .geo.ok{color:#15803d}.bszb .geo.bad{color:#b91c1c}
+.bszb-t .nb{font-size:11px;color:#5a6480;margin-top:2px}
 .bszb-hd{padding:4px 4px 8px}.bszb-hd h3{margin:0;font-size:15px;color:#171f69}
 .bszb-hd .tt{display:grid;grid-template-columns:repeat(2,1fr);gap:2px;margin-top:6px}
 .bszb-hd .tt div{background:#fff;border-radius:6px;padding:4px 5px}.bszb-hd .tt b{display:block;font-size:15px;color:#171f69}.bszb-hd .tt span{font-size:10px;color:#5a6480}
@@ -556,17 +560,26 @@ function openZoneBoard(k){
   document.body.appendChild(ov);
   const C = ov.querySelector('#bszbC');
   const fmtN = v => Number(v || 0).toLocaleString('en-US');
-  let moves = 0;
+  let moves = 0, regAdj = null;
+  areaAdjacency().then(a => { regAdj = a; draw(); }).catch(() => {});
+  // Which areas one level down share a border, from the region adjacency.
+  const childAdj = TGd => { if (!regAdj) return null; const m = TGd.groups.map(() => new Set());
+    regAdj.forEach((set, ra) => set.forEach(rb => { const a = TGd.of[ra], b = TGd.of[rb]; if (a != null && b != null && a !== b){ m[a].add(b); m[b].add(a); } })); return m; };
+  const joined = (ids, adj) => { if (ids.length < 2) return true; const seen = new Set([ids[0]]), q = [ids[0]], want = new Set(ids);
+    while (q.length){ const x = q.pop(); adj[x].forEach(y => { if (want.has(y) && !seen.has(y)){ seen.add(y); q.push(y); } }); } return seen.size === ids.length; };
+  let ADJ = null, NAMES = [];
   const draw = () => {
     const L = S.levels[k], D = window.BSReport.build(k - 1), up = singulariseLevel(tierName(k)) || 'Group', down = tierName(k - 1);
     ov.querySelector('h2').textContent = `Put ${down} into ${tierName(k)}`;
-    ov.querySelector('.bszb>p').textContent = `Drag a ${(singulariseLevel(down) || 'area').toLowerCase()} into another ${up.toLowerCase()}. Totals, the map and the reports change as you go. Percent is against an even split.`;
+    ov.querySelector('.bszb>p').textContent = `Drag a ${(singulariseLevel(down) || 'area').toLowerCase()} into another ${up.toLowerCase()}. While you drag, green ${tierName(k).toLowerCase()} border it and faded ones don't. Totals, the map and the reports change as you go. Percent is against an even split.`;
     const stOf = {}; (S.geo && S.geo.counties || []).forEach(c => { stOf[c.f] = c.st; });
     const TGd = tierGroupsAt(k - 1), st = D.areas.map(() => new Map());
     for (const [f, ri] of Object.entries(S.assign)){ if (ri == null || ri < 0 || ri >= S.regions.length) continue;
       const ci = TGd.of[ri], s2 = stOf[f]; if (ci == null || !s2) continue; st[ci].set(s2, (st[ci].get(s2) || 0) + 1); }
     const where = ci => [...st[ci].entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(e => e[0]).join(', ');
     const nG = L.groups.length;
+    ADJ = childAdj(TGd); NAMES = D.areas.map(A => A.name);
+    const short = nm => { const m = /\s(\d+|[A-Za-z])$/.exec(nm); return m ? m[1] : nm; };
     const tot = {comp: D.total('comp'), coaches: D.total('coaches'), members: D.total('members')};
     C.style.setProperty('--n', nG);
     C.innerHTML = L.groups.map((g, gi) => {
@@ -574,17 +587,29 @@ function openZoneBoard(k){
       const v = key => kids.reduce((a, A) => a + (D.value(A, key) || 0), 0);
       const clubs = new Set(); kids.forEach(A => A.cl.forEach(i => clubs.add(i)));
       const comp = v('comp'), even = tot.comp / nG, pct = even ? Math.round(100 * (comp - even) / even) : 0;
+      const ok = ADJ ? joined(kids.map(A => A.gi), ADJ) : null;
+      const geo = kids.length < 2 ? '' : ok == null ? '<div class="geo">Checking borders…</div>'
+        : ok ? '<div class="geo ok">&#10003; These share a border</div>' : '<div class="geo bad">&#9888; Not connected: these don\'t share a border</div>';
+      const mini = kids.length ? `<svg class="bszb-map" data-fit="1" viewBox="0 0 975 610">${kids.map(A =>
+        (A.pale.length ? `<path d="${A.pale.join('')}" fill="${A.color}" fill-opacity="0.55"/>` : '') + (A.solid.length ? `<path d="${A.solid.join('')}" fill="${A.color}"/>` : '')).join('')}</svg>` : '';
       return `<div class="bszb-col" data-g="${gi}"><div class="bszb-hd"><h3>${esc(g.name)}</h3>
         <div class="tt"><div><b>${fmtN(comp)}</b><span>${esc(D.label('comp'))}</span></div><div><b>${fmtN(v('coaches'))}</b><span>Coaches</span></div><div><b>${fmtN(clubs.size)}</b><span>Clubs</span></div><div><b>${fmtN(v('members'))}</b><span>All members</span></div></div>
+        ${mini}${geo}
         <div class="pc ${pct > 15 ? 'hi' : pct < -15 ? 'lo' : ''}">${pct === 0 ? 'Even split' : (pct > 0 ? '+' : '') + pct + '% vs even split'} &middot; ${kids.length} ${esc(kids.length === 1 ? (singulariseLevel(down) || '').toLowerCase() : down.toLowerCase())}</div></div>
         ${kids.map(A => `<div class="bszb-t" draggable="true" data-c="${A.gi}" style="--c:${A.color}"><div class="nm">${esc(A.name)}</div><div class="wh">${esc(where(A.gi))}</div>
+          ${ADJ ? `<div class="nb">Borders ${ADJ[A.gi].size ? [...ADJ[A.gi]].sort((a, b) => a - b).map(i => esc(short(NAMES[i]))).join(', ') : 'none'}</div>` : ''}
           <div class="ct"><b>${fmtN(D.value(A, 'comp'))}</b> athl &middot; <b>${fmtN(D.value(A, 'coaches'))}</b> coaches &middot; <b>${fmtN(A.cl.size)}</b> clubs</div></div>`).join('')}</div>`;
     }).join('');
     ov.querySelector('#bszbUndo').disabled = !moves;
+    C.querySelectorAll('svg[data-fit]').forEach(svg => { try { const b = svg.getBBox(); if (b.width && b.height){ const p = Math.max(b.width, b.height) * 0.05;
+      svg.setAttribute('viewBox', `${(b.x - p).toFixed(1)} ${(b.y - p).toFixed(1)} ${(b.width + 2*p).toFixed(1)} ${(b.height + 2*p).toFixed(1)}`); } } catch(e){} });
   };
   let from = null;
-  C.addEventListener('dragstart', e => { const t = e.target.closest('.bszb-t'); if (!t) return; from = +t.dataset.c; t.classList.add('drag'); try { e.dataTransfer.setData('text/plain', String(from)); } catch(_){} });
-  C.addEventListener('dragend', () => { from = null; C.querySelectorAll('.over,.drag').forEach(x => x.classList.remove('over', 'drag')); });
+  C.addEventListener('dragstart', e => { const t = e.target.closest('.bszb-t'); if (!t) return; from = +t.dataset.c; t.classList.add('drag'); try { e.dataTransfer.setData('text/plain', String(from)); } catch(_){}
+    if (ADJ){ const L = S.levels[k]; C.querySelectorAll('.bszb-col').forEach(col => { const g = +col.dataset.g;
+      const touch = [...ADJ[from]].some(ci => L.of[ci] === g);
+      col.classList.add(L.of[from] === g ? 'home' : touch ? 'near' : 'far'); }); } });
+  C.addEventListener('dragend', () => { from = null; C.querySelectorAll('.over,.drag,.near,.far,.home').forEach(x => x.classList.remove('over', 'drag', 'near', 'far', 'home')); });
   C.addEventListener('dragover', e => { const col = e.target.closest('.bszb-col'); if (!col || from == null) return; e.preventDefault();
     C.querySelectorAll('.over').forEach(x => x.classList.remove('over')); col.classList.add('over'); });
   C.addEventListener('drop', e => { const col = e.target.closest('.bszb-col'); if (!col || from == null) return; e.preventDefault();
