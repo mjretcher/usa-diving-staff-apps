@@ -407,6 +407,123 @@ function removeArea(i, into){
   syncLevels(); S.dirty = true; repaintAll(); renderPanel();
 }
 
+/* ---------- renumber (Mike, 2026-12-07, during the CCE meeting) ----------
+   Put the areas of one level in a new order. Every county stays in its area
+   and every area keeps its colour; only the order, and with it the number,
+   changes. Names like "Region 7" take the number of their new place. The
+   level above (which zone a region is in), per-meet host terms and schedule
+   plans move with the area. One Undo step puts it all back. */
+function renumberLevel(L, order){
+  const n = groupCountAt(L);
+  if (!Array.isArray(order) || order.length !== n || new Set(order).size !== n) return false;
+  if (order.every((o, i) => o === i)) return false;
+  pushUndo();
+  S.undo[S.undo.length - 1].lvl = levelKeyedState();
+  const newOf = []; order.forEach((o, i) => { newOf[o] = i; });
+  const oldNames = L === 0 ? S.regions.map(r => r.name) : S.levels[L].groups.map(g => g.name);
+  // "Region 7": keep the numbering in place and let each area take its new spot's number.
+  const parts = oldNames.map(nm => /^(.*\S)\s+(\d+|[A-Za-z])$/.exec(String(nm || '').trim()));
+  const pre = parts[0] && parts[0][1];
+  const renames = parts.every(m => m && m[1] === pre);
+  if (L === 0){
+    S.regions = order.map(o => S.regions[o]);
+    const next = {};
+    for (const [f, ri] of Object.entries(S.assign)) next[f] = (ri >= 0 && ri < n) ? newOf[ri] : ri;
+    S.assign = next;
+    if (S.active >= 0 && S.active < n) S.active = newOf[S.active];
+  } else {
+    S.levels[L].groups = order.map(o => S.levels[L].groups[o]);
+    S.levels[L].of = S.levels[L].of.map(gi => (gi >= 0 && gi < n) ? newOf[gi] : gi);
+  }
+  if (renames){
+    const list = L === 0 ? S.regions : S.levels[L].groups;
+    list.forEach((g, i) => { g.name = pre + ' ' + parts[i][2]; });
+  }
+  if (S.levels[L + 1] && Array.isArray(S.levels[L + 1].of)){
+    const of = S.levels[L + 1].of; S.levels[L + 1].of = order.map(o => of[o]);
+  }
+  const rekey = (obj, sep) => { if (!obj) return obj; const out = {};
+    for (const [k, v] of Object.entries(obj)){ const [a, b] = k.split(sep);
+      out[(+a === L && /^\d+$/.test(b) && +b < n) ? a + sep + newOf[+b] : k] = v; }
+    return out; };
+  S.hostPer_stop = rekey(S.hostPer_stop, '|');
+  S.schedPlans = rekey(S.schedPlans, ':') || {};
+  S.schedStop = null; S.detailRegion = null; S.palOpen = null;
+  try { tallyInvalidate(); } catch(e){}
+  syncLevels(); S.dirty = true; repaintAll(); renderPanel();
+  return true;
+}
+/* The drag-and-drop dialog. Tiles show the colour, number and the states the
+   area mostly covers; drag one onto another place and the numbers follow. */
+function openRenumber(L){
+  L = (L == null ? S.tierView : L) | 0;
+  const n = groupCountAt(L);
+  if (n < 2) return;
+  const TG = tierGroupsAt(L);
+  const st = TG.groups.map(() => new Map());
+  const stOf = {}; (S.geo && S.geo.counties || []).forEach(c => { stOf[c.f] = c.st; });
+  for (const [f, ri] of Object.entries(S.assign)){
+    if (ri == null || ri < 0 || ri >= S.regions.length) continue;
+    const gi = TG.of[ri], s2 = stOf[f]; if (gi == null || !s2) continue;
+    st[gi].set(s2, (st[gi].get(s2) || 0) + 1);
+  }
+  const where = gi => [...st[gi].entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(e => e[0]).join(', ');
+  const color = gi => (L === 0 ? (S.regions[gi] || {}).color : (TG.groups[gi].colors || [])[0]) || '#64748b';
+  const tok = nm => { const m = /\s(\d+|[A-Za-z])$/.exec(String(nm || '').trim()); return m ? m[1] : ''; };
+  const names = TG.groups.map(g => g.name);
+  let order = names.map((_, i) => i);
+  const ov = document.createElement('div');
+  ov.className = 'bsrn-ov';
+  ov.innerHTML = `<style>
+.bsrn-ov{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:10000;display:flex;align-items:center;justify-content:center;font-family:Inter,system-ui,sans-serif}
+.bsrn{background:#fff;border-radius:12px;padding:20px 22px;width:min(980px,94vw);max-height:90vh;overflow:auto;box-shadow:0 20px 50px rgba(0,0,0,.3)}
+.bsrn h2{margin:0 0 4px;font-size:20px;color:#171f69}.bsrn p{margin:0 0 14px;color:#5a6480;font-size:13.5px}
+.bsrn-g{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
+.bsrn-t{border:2px solid var(--c);border-radius:10px;padding:10px 12px;cursor:grab;background:#fff;user-select:none;position:relative}
+.bsrn-t.drag{opacity:.4}.bsrn-t.over{box-shadow:0 0 0 3px #171f69}
+.bsrn-t b{display:inline-flex;align-items:center;justify-content:center;min-width:30px;height:30px;border-radius:15px;border:2px solid var(--c);font-size:16px;color:#171f69;margin-right:8px}
+.bsrn-t .nm{font-weight:700;color:#171f69}.bsrn-t .wh{display:block;font-size:12px;color:#5a6480;margin-top:6px}
+.bsrn-t .was{position:absolute;top:8px;right:10px;font-size:11px;color:#b45309;font-weight:600}
+.bsrn-t .sw{display:block;height:6px;border-radius:3px;background:var(--c);margin-top:8px}
+.bsrn-f{display:flex;gap:10px;justify-content:flex-end;margin-top:16px;align-items:center}
+.bsrn-f button{font:inherit;font-size:14px;font-weight:700;border-radius:7px;padding:8px 16px;cursor:pointer;border:1px solid #cdd6e4;background:#fff;color:#171f69}
+.bsrn-f .prim{background:#171f69;color:#fff;border-color:#171f69}.bsrn-f .grow{flex:1}
+</style><div class="bsrn" role="dialog" aria-label="Renumber ${esc(tierName(L))}"><h2>Renumber ${esc(tierName(L))}</h2>
+<p>Drag a tile onto another to swap their numbers. Keep going until the order is right, then Apply. The number follows the spot; counties, colours and ${L === 0 ? 'zones' : 'groupings'} stay with each area. Undo puts it back.</p>
+<div class="bsrn-g" id="bsrnG"></div>
+<div class="bsrn-f"><button id="bsrnReset">Start over</button><span class="grow"></span><button id="bsrnCancel">Cancel</button><button class="prim" id="bsrnOk">Apply</button></div></div>`;
+  document.body.appendChild(ov);
+  const g = ov.querySelector('#bsrnG');
+  const parts = names.map(nm => /^(.*\S)\s+(\d+|[A-Za-z])$/.exec(String(nm || '').trim()));
+  const renames = parts.every(m => m && parts[0] && m[1] === parts[0][1]);
+  const draw = () => {
+    g.innerHTML = order.map((o, i) => {
+      const newName = renames ? parts[0][1] + ' ' + parts[i][2] : names[o];
+      return `<div class="bsrn-t" draggable="true" data-i="${i}" style="--c:${color(o)}">
+        <b>${esc(renames ? parts[i][2] : tok(names[o]) || (i + 1))}</b><span class="nm">${esc(newName)}</span>
+        ${o !== i ? `<span class="was">was ${esc(tok(names[o]) || names[o])}</span>` : ''}
+        <span class="wh">${esc(where(o) || 'No counties')}</span><span class="sw"></span></div>`; }).join('');
+  };
+  draw();
+  let from = null;
+  g.addEventListener('dragstart', e => { const t = e.target.closest('.bsrn-t'); if (!t) return; from = +t.dataset.i; t.classList.add('drag'); e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', String(from)); } catch(_){} });
+  g.addEventListener('dragend', () => { from = null; draw(); });
+  g.addEventListener('dragover', e => { const t = e.target.closest('.bsrn-t'); if (!t || from == null) return; e.preventDefault();
+    g.querySelectorAll('.over').forEach(x => x.classList.remove('over')); t.classList.add('over'); });
+  g.addEventListener('drop', e => { const t = e.target.closest('.bsrn-t'); if (!t || from == null) return; e.preventDefault();
+    const to = +t.dataset.i; if (to === from) return;
+    // Swap the two spots: what Mike means by moving one number onto another.
+    const a = order[from]; order[from] = order[to]; order[to] = a; from = null; draw(); });
+  const close = () => { ov.remove(); document.removeEventListener('keydown', key); };
+  const key = e => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', key);
+  ov.addEventListener('click', e => { if (e.target === ov) close(); });
+  ov.querySelector('#bsrnCancel').onclick = close;
+  ov.querySelector('#bsrnReset').onclick = () => { order = names.map((_, i) => i); draw(); };
+  ov.querySelector('#bsrnOk').onclick = () => { const o = order.slice(); close(); renumberLevel(L, o); };
+}
+window._bsRenumber = openRenumber;
+
 /* ---------- tallies ---------- */
 /* ============================================================================
    INCREMENTAL TALLIES
@@ -9765,8 +9882,9 @@ function atlasMapHtml(){
   const metricOpts = metricGroups.map(([g, opts]) => `<optgroup label="${esc(g)}">`
     + opts.map(([k,l]) => `<option value="${k}" ${metric===k?'selected':''}>${esc(l)}</option>`).join('') + '</optgroup>').join('');
   const yearOpts = [['y24','2024'],['y25','2025'],['y26','2026 YTD']].map(([k,l]) => `<option value="${k}" ${S.year===k?'selected':''}>${l}</option>`).join('');
-  const addBtn = tv === 0 ? `<button class="atl-link" id="bsAddRegion">+ Add ${esc(tierLabel)}</button>`
-                          : `<button class="atl-link bs-addgrp" data-lvl="${tv}">+ Add ${esc(tierLabel)}</button>`;
+  const addBtn = (tv === 0 ? `<button class="atl-link" id="bsAddRegion">+ Add ${esc(tierLabel)}</button>`
+                          : `<button class="atl-link bs-addgrp" data-lvl="${tv}">+ Add ${esc(tierLabel)}</button>`)
+    + (groupCountAt(tv) > 1 ? ` <button class="atl-link" onclick="window._bsRenumber(${tv})" title="Drag the areas into a new order; numbers follow">Renumber…</button>` : '');
   return `
     <aside class="atl-rail">
       <div class="atl-rail-top">
