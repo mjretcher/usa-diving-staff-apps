@@ -1888,7 +1888,7 @@ function renderBcastSheet(timedSessions, opts) {
         <div class="bcs-pday">${day ? esc(fullDate(day.date)) : ''}</div>
         <img class="bcs-plogo" src="../shared/images/logo-white-horizontal.png?v=202606250245" alt="USA Diving"/></header>
       <div class="bcs-body">${byDay.get(id).join('')}</div>
-      <footer class="bcs-pft"><span>${meetName} \u00b7 ${foot}</span><span>${note} \u00b7 ${esc(today)}${dayIds.length > 1 ? ` \u00b7 day ${i + 1} of ${dayIds.length}` : ''}</span></footer>
+      <footer class="bcs-pft"><span>${meetName} \u00b7 ${foot}</span><span>${esc(typeof tzNote === 'function' ? tzNote() : '')} \u00b7 ${note} \u00b7 ${esc(today)}${dayIds.length > 1 ? ` \u00b7 day ${i + 1} of ${dayIds.length}` : ''}</span></footer>
     </div>`;
   }).join('');
   return `<div class="bcs" id="bcastSheet">${pages}</div>`;

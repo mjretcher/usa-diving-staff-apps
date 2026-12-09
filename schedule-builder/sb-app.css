@@ -301,6 +301,8 @@ button{cursor:pointer;border:none;background:none}
 /* Form fields */
 .fg{margin-bottom:14px}
 .fl{font-size:10px;font-weight:700;color:var(--tx2);margin-bottom:6px;display:block;text-transform:uppercase;letter-spacing:.05em}
+.tz-hint{font-size:11px;color:var(--tx3);margin-top:4px}
+.tz-hint .linkbtn{background:none;border:0;padding:0;color:var(--navy);font:inherit;font-weight:600;text-decoration:underline;cursor:pointer}
 .fi{width:100%;font-size:13px;padding:8px 11px;border:1px solid var(--bd2);border-radius:var(--r);background:var(--surf);color:var(--tx);transition:.12s}
 .fi:focus{outline:none;border-color:var(--navy);box-shadow:0 0 0 3px rgba(23,31,105,.08)}
 .fg2{display:grid;grid-template-columns:1fr 1fr;gap:10px}

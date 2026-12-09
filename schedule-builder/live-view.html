@@ -404,7 +404,11 @@ function schedule(){
 function render(){
   if(!S) return;
   document.getElementById('meet').textContent = (S.meet && S.meet.name) || 'Live schedule';
-  document.getElementById('venue').textContent = (S.meet && S.meet.venue) || '';
+  // Say which clock the times are on: people follow this link from home, in
+  // their own time zone. Names match the Schedule Builder's report footers.
+  const TZN = {'America/New_York':'Eastern Time','America/Chicago':'Central Time','America/Denver':'Mountain Time','America/Phoenix':'Arizona Time (MST)','America/Los_Angeles':'Pacific Time','America/Anchorage':'Alaska Time','Pacific/Honolulu':'Hawaii Time','America/Puerto_Rico':'Atlantic Time'};
+  const tzn = TZN[TZ] || String(TZ).replace(/^.*\//,'').replace(/_/g,' ') + ' time';
+  document.getElementById('venue').textContent = [(S.meet && S.meet.venue) || '', 'All times ' + tzn].filter(Boolean).join(' \u00b7 ');
 
   const now = nowParts();
   const stale = LAST ? (Date.now() - new Date(String(LAST).replace(' ','T')+(/Z|[+-]\d\d:?\d\d$/.test(String(LAST))?'':'Z')).getTime()) > 30*60*1000 : true;

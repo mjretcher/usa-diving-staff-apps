@@ -1787,7 +1787,7 @@ function renderAnnScript(sess, opts) {
         </section>
 
       </div>
-      <footer class="ans-pft"><span>${esc(meetName)} · Session ${n} announcer script</span><span>Printed ${esc(new Date().toLocaleString('en-US', { month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }))}</span></footer>
+      <footer class="ans-pft"><span>${esc(meetName)} · Session ${n} announcer script · ${esc(typeof tzNote === 'function' ? tzNote() : '')}</span><span>Printed ${esc(new Date().toLocaleString('en-US', { month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }))}</span></footer>
     </div>
   </div>`;
 }
@@ -1984,7 +1984,7 @@ function renderOpenScript(sess) {
         </section>
 
       </div>
-      <footer class="ans-pft"><span>${esc(meetName)} · Session ${n} announcer script</span><span>Printed ${esc(new Date().toLocaleString('en-US', { month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }))}</span></footer>
+      <footer class="ans-pft"><span>${esc(meetName)} · Session ${n} announcer script · ${esc(typeof tzNote === 'function' ? tzNote() : '')}</span><span>Printed ${esc(new Date().toLocaleString('en-US', { month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }))}</span></footer>
     </div>
   </div>`;
 }
@@ -2074,7 +2074,7 @@ function renderAnnBcastScript(sess) {
   return `<div class="ans" id="annScript">
     <div class="ans-page">
       <header class="ans-phd">
-        <div class="ans-pmeet">${esc(meetName)}<span>Announcer script \u00b7 broadcast block</span></div>
+        <div class="ans-pmeet">${esc(meetName)}<span>Announcer script \u00b7 broadcast block \u00b7 ${esc(typeof tzNote === 'function' ? tzNote() : '')}</span></div>
         <img class="ans-plogo" src="../shared/images/logo-white-horizontal.png?v=202606250245" alt="USA Diving"/>
       </header>
       <div class="ans-sub">

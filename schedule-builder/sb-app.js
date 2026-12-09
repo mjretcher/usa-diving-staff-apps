@@ -16,7 +16,56 @@ const EDITOR_ID=localStorage.getItem('sb-eid')||(()=>{const i='e'+Math.random().
 const NEON=(window.USAD_CONFIG&&window.USAD_CONFIG.neon&&window.USAD_CONFIG.neon.connectionString)||'';
 const STATUS=['draft','review','ready','published'];
 const STATUS_LBL={draft:'Draft',review:'In Review',ready:'Ready',published:'Published'};
-const TZS=[{v:'America/New_York',l:'Eastern (ET)',s:'ET'},{v:'America/Chicago',l:'Central (CT)',s:'CT'},{v:'America/Denver',l:'Mountain (MT)',s:'MT'},{v:'America/Los_Angeles',l:'Pacific (PT)',s:'PT'}];
+const TZS=[{v:'America/New_York',l:'Eastern (ET)',s:'ET',n:'Eastern Time'},{v:'America/Chicago',l:'Central (CT)',s:'CT',n:'Central Time'},{v:'America/Denver',l:'Mountain (MT)',s:'MT',n:'Mountain Time'},{v:'America/Phoenix',l:'Arizona (MST, no daylight saving)',s:'MST',n:'Arizona Time (MST)'},{v:'America/Los_Angeles',l:'Pacific (PT)',s:'PT',n:'Pacific Time'},{v:'America/Anchorage',l:'Alaska (AKT)',s:'AKT',n:'Alaska Time'},{v:'Pacific/Honolulu',l:'Hawaii (HST)',s:'HST',n:'Hawaii Time'},{v:'America/Puerto_Rico',l:'Atlantic (AST, Puerto Rico)',s:'AST',n:'Atlantic Time'}];
+// ── TIME ZONE FROM THE MEET'S LOCATION ───────────────────────────────
+// Every public output says which clock its times are on ("All times Central
+// Time"), because people reading a posted schedule from home otherwise assume
+// their own. The zone follows the City / state field; picking a zone by hand in
+// Meet setup overrides it (meet.timezoneSet='manual').
+const TZ_STATE={AL:'C',AK:'AK',AZ:'AZ',AR:'C',CA:'P',CO:'M',CT:'E',DE:'E',DC:'E',FL:'E',GA:'E',HI:'HI',ID:'M',IL:'C',IN:'E',IA:'C',KS:'C',KY:'E',LA:'C',ME:'E',MD:'E',MA:'E',MI:'E',MN:'C',MS:'C',MO:'C',MT:'M',NE:'C',NV:'P',NH:'E',NJ:'E',NM:'M',NY:'E',NC:'E',ND:'C',OH:'E',OK:'C',OR:'P',PA:'E',RI:'E',SC:'E',SD:'C',TN:'C',TX:'C',UT:'M',VT:'E',VA:'E',WA:'P',WV:'E',WI:'C',WY:'M',PR:'PR'};
+const TZ_STATE_NAMES={alabama:'AL',alaska:'AK',arizona:'AZ',arkansas:'AR',california:'CA',colorado:'CO',connecticut:'CT',delaware:'DE','district of columbia':'DC','washington dc':'DC','washington d.c.':'DC',florida:'FL',georgia:'GA',hawaii:'HI',idaho:'ID',illinois:'IL',indiana:'IN',iowa:'IA',kansas:'KS',kentucky:'KY',louisiana:'LA',maine:'ME',maryland:'MD',massachusetts:'MA',michigan:'MI',minnesota:'MN',mississippi:'MS',missouri:'MO',montana:'MT',nebraska:'NE',nevada:'NV','new hampshire':'NH','new jersey':'NJ','new mexico':'NM','new york':'NY','north carolina':'NC','north dakota':'ND',ohio:'OH',oklahoma:'OK',oregon:'OR',pennsylvania:'PA','rhode island':'RI','south carolina':'SC','south dakota':'SD',tennessee:'TN',texas:'TX',utah:'UT',vermont:'VT',virginia:'VA',washington:'WA','west virginia':'WV',wisconsin:'WI',wyoming:'WY','puerto rico':'PR'};
+// States split across two zones: the cities that sit on the other side.
+const TZ_CITY_EXC={TX:{M:['el paso','hudspeth','van horn']},FL:{C:['pensacola','panama city','panama city beach','destin','fort walton beach','niceville','milton','crestview','navarre','gulf breeze','marianna']},TN:{E:['knoxville','chattanooga','johnson city','kingsport','bristol','oak ridge','maryville','cleveland','morristown']},KY:{C:['bowling green','owensboro','paducah','hopkinsville','madisonville','henderson','murray']},IN:{C:['evansville','gary','hammond','merrillville','valparaiso','crown point','portage','munster','schererville','highland','michigan city','hobart','east chicago']},ID:{P:["coeur d'alene",'coeur d’alene','moscow','lewiston','post falls','sandpoint']},OR:{M:['ontario']},ND:{M:['dickinson','williston']},SD:{M:['rapid city','spearfish','sturgis']},NE:{M:['scottsbluff','alliance','sidney']},KS:{M:['goodland']},MI:{C:['iron mountain','menominee']}};
+const TZ_CODE={E:'America/New_York',C:'America/Chicago',M:'America/Denver',AZ:'America/Phoenix',P:'America/Los_Angeles',AK:'America/Anchorage',HI:'Pacific/Honolulu',PR:'America/Puerto_Rico'};
+// "Indianapolis, IN" / "Austin, Texas" / "El Paso TX" → IANA zone, or '' when
+// the text names no US state (an overseas meet keeps whatever zone is set).
+function tzFromPlace(place){
+  let t=String(place||'').trim().toLowerCase().replace(/\s+/g,' ').replace(/[.,]+$/,'');
+  if(!t)return'';
+  t=t.replace(/,?\s*(usa|u\.s\.a|united states|us)$/,'').trim();
+  let st='',city='';
+  const parts=t.split(',').map(x=>x.trim()).filter(Boolean);
+  const tail=parts.length>1?parts[parts.length-1]:'';
+  const pick=s=>{s=s.replace(/\./g,'').trim();if(TZ_STATE_NAMES[s])return TZ_STATE_NAMES[s];const u=s.toUpperCase();return(u.length===2&&TZ_STATE[u])?u:''};
+  if(tail){st=pick(tail.replace(/\s+\d{5}(-\d{4})?$/,''));if(st)city=parts.slice(0,-1).join(', ');}
+  if(!st){
+    // No comma: try the last one, two or three words ("Austin TX", "Raleigh North Carolina").
+    const w=t.split(' ');
+    for(let k=Math.min(3,w.length);k>=1&&!st;k--){const s=pick(w.slice(-k).join(' '));if(s&&(k<w.length||k>1||s.length>2)){st=s;city=w.slice(0,-k).join(' ');}}
+  }
+  if(!st)return'';
+  let code=TZ_STATE[st];
+  const ex=TZ_CITY_EXC[st];
+  if(ex&&city){const c=city.split(',')[0].trim();for(const z in ex)if(ex[z].includes(c)){code=z;break;}}
+  return TZ_CODE[code]||'';
+}
+function tzEntry(v){return TZS.find(t=>t.v===v)||null}
+function meetTzName(st){const m=(st||S||{}).meet||{};const e=tzEntry(m.timezone||'America/New_York');return e?e.n:String(m.timezone||'').replace(/^.*\//,'').replace(/_/g,' ')+' time'}
+// The line every output carries, e.g. "All times Central Time".
+function tzNote(st){return'All times '+meetTzName(st)}
+// City / state edited: follow it unless the zone was picked by hand.
+function setMeetCity(v){upd(s=>{s.meet.city=v;const z=tzFromPlace(v);if(z&&s.meet.timezoneSet!=='manual'){s.meet.timezone=z;s.meet.timezoneSet='auto';}})}
+// Zone picked by hand: an override, unless it is what the city already says.
+function setMeetTimezone(v){upd(s=>{s.meet.timezone=v;const z=tzFromPlace(s.meet.city);s.meet.timezoneSet=(z&&z===v)?'auto':'manual';})}
+function useCityTimezone(){upd(s=>{const z=tzFromPlace(s.meet.city);if(z){s.meet.timezone=z;s.meet.timezoneSet='auto';}})}
+// Older schedules: the zone was never tied to the city, and most still carry
+// the untouched Eastern default. Where the city names a state and the zone is
+// that default, take the city's zone; a zone someone chose on purpose stays.
+function migrateMeetTimezone(st){
+  const m=st&&st.meet;if(!m||m.timezoneSet)return;
+  const z=tzFromPlace(m.city);
+  if(z&&(!m.timezone||m.timezone==='America/New_York')){m.timezone=z;m.timezoneSet='auto';}
+}
 const MEET_TYPES={zone:{l:'Zone Championship',groups:['Group A','Group B','Group C','Group D'],plat:true,rounds:['Qualifier']},regional:{l:'Regional Championship',groups:['Group A','Group B'],plat:false,rounds:['Qualifier']},eastWestCentral:{l:'East/West/Central',groups:['Group A','Group B','Group C','Group D'],plat:true,rounds:['Prelim','Final']},juniorNationals:{l:'Junior Nationals',groups:['Group A','Group B','Group C','Group D'],plat:true,rounds:['Prelim','Final'],jrSynchro:true},usaNationals:{l:'USA Nationals',groups:[],plat:true,rounds:['Qualifier','Prelim','Final'],senior:true,srSynchro:true},custom:{l:'Custom',groups:['Group A','Group B','Group C','Group D'],plat:true,rounds:['Qualifier','Prelim','Semifinal','Final'],senior:true,jrSynchro:true,srSynchro:true}};
 // ── USA DIVING 2026 RULEBOOK — DIVE COUNTS (Article 302) ──────────────
 // fullList = Prelim / Qualifier / "one list" dive count
@@ -2149,6 +2198,7 @@ function reflowDay(stateSnap,dayId){
 function normalizeAllDays(stateSnap){
   const st=stateSnap||S;
   if(!st||!st.meet||!Array.isArray(st.meet.days))return;
+  migrateMeetTimezone(st);
   // National Qualifier events are a single combined list — never Prelim/Semifinal/Final.
   // Older saves tagged them "Prelim"; correct that on every load so displays, exports,
   // and future cloud saves all carry round "Qualifier".
@@ -3607,7 +3657,7 @@ function buildHandoutDayHTML(day,timed,os){
 <div class="hd-head"><div><div class="hd-meet">${esc(S.meet.name||'Schedule')}</div>${S.meet.venue?`<div class="hd-venue">${esc(S.meet.venue)}${S.meet.city?' · '+esc(S.meet.city):''}${eventFilterLabel()?' · '+eventFilterLabel():''}</div>`:''}</div><div class="hd-date">${fullDate(day.date)}</div></div>
 <div class="hd-accent"></div>
 <table>${rows}${closeRow}</table>
-<div class="hd-foot"><span>${os.showSubjectToChange!==false?'All times subject to change':''}</span><span>USA Diving · printed ${new Date().toLocaleDateString('en-US',{month:'short',day:'numeric'})}</span></div>
+<div class="hd-foot"><span>${esc(tzNote())}${os.showSubjectToChange!==false?' · Subject to change':''}</span><span>USA Diving · printed ${new Date().toLocaleDateString('en-US',{month:'short',day:'numeric'})}</span></div>
 </div>`;
 }
 function _openHandoutWindow(title,pagesHTML){
@@ -3672,7 +3722,7 @@ function openClubItineraries(){
 <div class="hd-head"><div><div class="hd-meet">${esc(S.meet.name||'Schedule')}</div><div class="hd-venue">Club itinerary — projected field · times subject to change</div></div><div class="hd-date" style="font-size:20px">${esc(team)}</div></div>
 <div class="hd-accent"></div>
 ${rows}
-<div class="hd-foot"><span>Report time = session warm-up start · dive times are estimates</span><span>USA Diving · printed ${new Date().toLocaleDateString('en-US',{month:'short',day:'numeric'})}</span></div>
+<div class="hd-foot"><span>${esc(tzNote())} · Report time = session warm-up start · dive times are estimates</span><span>USA Diving · printed ${new Date().toLocaleDateString('en-US',{month:'short',day:'numeric'})}</span></div>
 </div>`;
   }).join('');
   const extraCss=`
@@ -3928,14 +3978,14 @@ async function exportMeetExcel(){
     const last=Math.max(...ds.map(s=>s.timing.sessionEndMinutes));
     sum.push([fullDate(day.date),f12(first),f12(last),ds.length,ds.filter(s=>!s.isPractice).length,ds.filter(s=>s.isPractice).length]);
   });
-  sum.push([]);sum.push([os.showSubjectToChange!==false?'All times subject to change':'']);
+  sum.push([]);sum.push([tzNote()]);if(os.showSubjectToChange!==false)sum.push(['All times subject to change']);
   const wsSum=XLSX.utils.aoa_to_sheet(sum);
   wsSum['!cols']=[{wch:26},{wch:12},{wch:12},{wch:8},{wch:20},{wch:15}];
   XLSX.utils.book_append_sheet(wb,wsSum,'Summary');
   // One sheet per day
   S.meet.days.forEach(day=>{
     const ds=filterByEvent(timed.filter(s=>s.dayId===day.id));
-    const aoa=[[`${S.meet.name||'Schedule'}${eventFilterLabel()?' — '+eventFilterLabel():''} — ${fullDate(day.date)}`],[],['Start','End','Block','Detail','Duration','Notes']];
+    const aoa=[[`${S.meet.name||'Schedule'}${eventFilterLabel()?' — '+eventFilterLabel():''} — ${fullDate(day.date)}`],[tzNote()],['Start','End','Block','Detail','Duration','Notes']];
     ds.forEach(sess=>{
       const t=sess.timing;
       if(sess.isPractice){
@@ -6194,6 +6244,12 @@ const closeModal=()=>{UI.modal=null;render()};
 
 function renderMeetModal(){
   const tzOpts=TZS.map(t=>`<option value="${t.v}" ${S.meet.timezone===t.v?'selected':''}>${t.l}</option>`).join('');
+  // Say where the zone came from, so a hand-picked zone that disagrees with the
+  // city is visible rather than silently printed on every report.
+  const tzCity=tzFromPlace(S.meet.city);
+  const tzHint=S.meet.timezoneSet==='manual'
+    ?(tzCity&&tzCity!==S.meet.timezone?`<div class="tz-hint">Picked by hand. The city is in ${esc((tzEntry(tzCity)||{}).n||tzCity)}. <button type="button" class="linkbtn" onclick="useCityTimezone()">Use that</button></div>`:`<div class="tz-hint">Picked by hand</div>`)
+    :(tzCity&&tzCity===S.meet.timezone?`<div class="tz-hint">Set from city / state</div>`:`<div class="tz-hint">Enter a city and state to set this automatically</div>`);
   const typeOpts=Object.entries(MEET_TYPES).map(([k,v])=>`<option value="${k}" ${S.meet.meetType===k?'selected':''}>${v.l}</option>`).join('');
   return`<div class="modal" onclick="event.stopPropagation()">
     <div class="modal-hd"><span class="modal-title">Meet setup</span><button class="modal-close" aria-label="Close" onclick="closeModal()">×</button></div>
@@ -6223,8 +6279,8 @@ function renderMeetModal(){
         </div>
         <button class="btn btn-sm" onclick="addDivemeetsSource()">+ Add source</button>
       </div>
-      <div class="fg2"><div class="fg"><label class="fl">Venue</label><input class="fi" value="${esc(S.meet.venue)}" onchange="upd(s=>s.meet.venue=this.value)"/></div><div class="fg"><label class="fl">City / state</label><input class="fi" value="${esc(S.meet.city||'')}" onchange="upd(s=>s.meet.city=this.value)"/></div></div>
-      <div class="fg2"><div class="fg"><label class="fl">Meet type</label><select class="fi" style="cursor:pointer" onchange="upd(s=>s.meet.meetType=this.value)">${typeOpts}</select></div><div class="fg"><label class="fl">Time zone</label><select class="fi" style="cursor:pointer" onchange="upd(s=>s.meet.timezone=this.value)">${tzOpts}</select></div></div>
+      <div class="fg2"><div class="fg"><label class="fl">Venue</label><input class="fi" value="${esc(S.meet.venue)}" onchange="upd(s=>s.meet.venue=this.value)"/></div><div class="fg"><label class="fl">City / state</label><input class="fi" value="${esc(S.meet.city||'')}" placeholder="e.g. Indianapolis, IN" onchange="setMeetCity(this.value)"/></div></div>
+      <div class="fg2"><div class="fg"><label class="fl">Meet type</label><select class="fi" style="cursor:pointer" onchange="upd(s=>s.meet.meetType=this.value)">${typeOpts}</select></div><div class="fg"><label class="fl">Time zone</label><select class="fi" style="cursor:pointer" onchange="setMeetTimezone(this.value)">${tzOpts}</select>${tzHint}</div></div>
       <div class="fg"><label class="fl">Days</label>
       <div class="dates-mode">${datesPending()
         ?`<span class="dm-state"><b>Numbered</b> — Day 1 to Day ${S.meet.days.length}. No calendar dates yet.</span><button class="btn btn-sm btn-p" onclick="openSetDates()">Set the dates…</button>`
@@ -6958,7 +7014,7 @@ function renderPP(timed,cfg,titleOverride){
     </div>
     <footer class="pp-ft">
       <span class="pp-ft-l">${meetName}</span>
-      <span class="pp-ft-r">Schedule subject to change  •  ${esc(today)}</span>
+      <span class="pp-ft-r">${esc(tzNote())}  •  Schedule subject to change  •  ${esc(today)}</span>
     </footer>
   </section>`).join('');
 
@@ -6995,7 +7051,7 @@ async function exportOpsTimeline(){
   ws.mergeCells('A1:P1');
   const t1=ws.getCell('A1');t1.value=title;t1.font={bold:true,size:16,color:{argb:N}};t1.alignment={vertical:'middle'};ws.getRow(1).height=26;
   ws.mergeCells('A2:P2');
-  const t2=ws.getCell('A2');t2.value='Operations Timeline · USA Diving · '+new Date().toLocaleDateString();t2.font={size:10,color:{argb:'FF666666'}};ws.getRow(2).height=16;
+  const t2=ws.getCell('A2');t2.value='Operations Timeline · '+tzNote()+' · USA Diving · '+new Date().toLocaleDateString();t2.font={size:10,color:{argb:'FF666666'}};ws.getRow(2).height=16;
   // Header row
   const headers=['Day/Session','Round','Event','Format','Panel Rotation','# Dives','# Divers','Sec/Dive','Event Min','Prac Start','Prac End','WU Min','WU Start','WU End','Ev Start','Ev End'];
   const hr=ws.addRow(headers);hr.height=20;
@@ -7049,6 +7105,7 @@ async function exportExcel(){
   const botBd={bottom:{style:'thin',color:{argb:'FFDDDDDD'}}};
   ws.mergeCells('A1:K1');
   const t1=ws.getCell('A1');t1.value=title;t1.font={bold:true,size:15,color:{argb:N}};ws.getRow(1).height=24;
+  ws.mergeCells('A2:K2');const t2=ws.getCell('A2');t2.value=tzNote();t2.font={size:10,color:{argb:'FF666666'}};
   const hr=ws.addRow(['Day','Session','Event','Round','Divers','Dives','Sec/dive','Split','Warm-up','Start','End']);hr.height=18;
   hr.eachCell(c=>{c.fill=fill(N);c.font={bold:true,size:10,color:{argb:W}};c.alignment={horizontal:'left',vertical:'middle'};});
   S.meet.days.forEach(day=>{
@@ -7103,7 +7160,7 @@ function exportOpsTimelineLegacy(){
       (t.events||[]).forEach(ev=>{const dur=calcEvDur(ev);const split=ev.manualSplit&&!isPlatform(ev.apparatus);const rBg=ev.round==='Final'?'#FEF2F2':ev.round==='Prelim'?'#F0FDF4':'#EEF3FD';rows+=`<tr style="background:${bg}">${td('')}${td(evRound(ev),`background:${rBg};font-weight:700;font-size:10px`)}${tdL(evName(ev)+(split?' (Split)':''))}${td(split?'Split':'')}${tdL(split?splitPanelRot(ev):'')}${td(ev.numberOfDives||ev.defaultDives||0,`background:${G};font-weight:700`)}${td(ev.numberOfDivers||0,`background:${G};font-weight:700`)}${td(ev.secondsPerDive||ev.defaultSpd||0,`background:${G};font-weight:700`)}${td(fd1(dur.evMin))}${td('')}${td('')}${td(sess.warmupMinutes||0,'font-weight:700')}${td(f12(t.warmupStartMinutes),'font-weight:700')}${td(f12(t.warmupEndMinutes),'font-weight:700')}${td(f12(ev.eventStartMinutes),`font-weight:700;background:${C};color:${W}`)}${td(f12(ev.eventEndMinutes),`font-weight:700;background:${C};color:${W}`)}</tr>`});
     });
   });
-  const html=`<html><head><meta charset="UTF-8"><style>body{font-family:Arial;font-size:11px}table{border-collapse:collapse;width:100%}</style></head><body><div style="display:flex;align-items:center;gap:16px;padding:12px 16px;border-bottom:3px solid ${N};margin-bottom:12px"><img alt="USA Diving" src="../shared/images/logo-color-horizontal.png" style="height:40px"/><div><div style="font-size:18px;font-weight:700;color:${N}">${esc(title)}</div><div style="font-size:12px;color:#666">Operations Timeline</div></div></div><table><thead><tr>${th('Day/Session')}${th('Round')}${th('Event','text-align:left')}${th('Format')}${th('Panel Rotation','text-align:left')}${th('# Dives',`background:${C}`)}${th('# Divers',`background:${C}`)}${th('Sec/Dive',`background:${C}`)}${th('Event Min')}${th('Prac Start')}${th('Prac End')}${th('WU Min')}${th('WU Start')}${th('WU End')}${th('Ev Start',`background:${R}`)}${th('Ev End',`background:${R}`)}</tr></thead><tbody>${rows}</tbody></table><div style="margin-top:12px;font-size:10px;color:#888;border-top:1px solid #ddd;padding-top:8px">USA Diving · ${esc(title)} · ${new Date().toLocaleDateString()}</div></body></html>`;
+  const html=`<html><head><meta charset="UTF-8"><style>body{font-family:Arial;font-size:11px}table{border-collapse:collapse;width:100%}</style></head><body><div style="display:flex;align-items:center;gap:16px;padding:12px 16px;border-bottom:3px solid ${N};margin-bottom:12px"><img alt="USA Diving" src="../shared/images/logo-color-horizontal.png" style="height:40px"/><div><div style="font-size:18px;font-weight:700;color:${N}">${esc(title)}</div><div style="font-size:12px;color:#666">Operations Timeline · ${esc(tzNote())}</div></div></div><table><thead><tr>${th('Day/Session')}${th('Round')}${th('Event','text-align:left')}${th('Format')}${th('Panel Rotation','text-align:left')}${th('# Dives',`background:${C}`)}${th('# Divers',`background:${C}`)}${th('Sec/Dive',`background:${C}`)}${th('Event Min')}${th('Prac Start')}${th('Prac End')}${th('WU Min')}${th('WU Start')}${th('WU End')}${th('Ev Start',`background:${R}`)}${th('Ev End',`background:${R}`)}</tr></thead><tbody>${rows}</tbody></table><div style="margin-top:12px;font-size:10px;color:#888;border-top:1px solid #ddd;padding-top:8px">USA Diving · ${esc(title)} · ${new Date().toLocaleDateString()}</div></body></html>`;
   dl(html,'application/vnd.ms-excel',`${title.replace(/[^a-z0-9]/gi,'-')}-ops-timeline.xls`);
   toast('Operations timeline downloaded');
 }
@@ -7111,7 +7168,7 @@ function exportOpsTimelineLegacy(){
 function exportExcelLegacy(){
   const timed=genTimedForPreview(allTimed());
   const title=genTitle()||S.meet.name||'USA Diving Schedule';
-  let html=`<html><head><meta charset="UTF-8"><style>body{font-family:Arial;font-size:11pt}table{border-collapse:collapse;width:100%}th{background:#171F69;color:white;padding:6px 10px;text-align:left}td{padding:5px 10px;border-bottom:1px solid #ddd}.dh td{background:#E8ECFF;font-weight:bold;color:#171F69}.sh td{background:#F5F6FA;font-weight:bold}</style></head><body><h2 style="color:#171F69">${esc(title)}</h2><table><thead><tr><th>Day</th><th>Session</th><th>Event</th><th>Round</th><th>Divers</th><th>Dives</th><th>Sec/dive</th><th>Split</th><th>Warm-up</th><th>Start</th><th>End</th></tr></thead><tbody>`;
+  let html=`<html><head><meta charset="UTF-8"><style>body{font-family:Arial;font-size:11pt}table{border-collapse:collapse;width:100%}th{background:#171F69;color:white;padding:6px 10px;text-align:left}td{padding:5px 10px;border-bottom:1px solid #ddd}.dh td{background:#E8ECFF;font-weight:bold;color:#171F69}.sh td{background:#F5F6FA;font-weight:bold}</style></head><body><h2 style="color:#171F69">${esc(title)}</h2><p style="color:#666;margin:-6px 0 10px">${esc(tzNote())}</p><table><thead><tr><th>Day</th><th>Session</th><th>Event</th><th>Round</th><th>Divers</th><th>Dives</th><th>Sec/dive</th><th>Split</th><th>Warm-up</th><th>Start</th><th>End</th></tr></thead><tbody>`;
   S.meet.days.forEach(day=>{const ds=timed.filter(s=>s.dayId===day.id).sort((a,b)=>a.warmupStartMinutes-b.warmupStartMinutes);if(!ds.length)return;html+=`<tr class="dh"><td colspan="11">${fullDate(day.date)}</td></tr>`;ds.forEach(sess=>{const t=sess.timing;const n=getSessNum(sess,timed);const lbl=sess.isPractice?(sess.title||'Practice'):`Session ${n}`;html+=`<tr class="sh"><td></td><td colspan="10">${esc(lbl)} · ${f12(t.warmupStartMinutes)}–${f12(t.sessionEndMinutes)}</td></tr>`;(t.events||[]).forEach(ev=>{const dur=calcEvDur(ev);html+=`<tr><td>${fullDate(day.date)}</td><td>${esc(lbl)}</td><td>${esc(evName(ev))}</td><td>${esc(ev.round||'')}</td><td>${ev.numberOfDivers||0}</td><td>${ev.numberOfDives||ev.defaultDives||0}</td><td>${ev.secondsPerDive||ev.defaultSpd||35}</td><td>${ev.manualSplit&&!isPlatform(ev.apparatus)?'Yes':''}</td><td>${f12(t.warmupStartMinutes)}</td><td>${f12(ev.eventStartMinutes)}</td><td>${f12(ev.eventEndMinutes)}</td></tr>`});});});
   html+='</tbody></table></body></html>';
   dl(html,'application/vnd.ms-excel',`${title.replace(/[^a-z0-9]/gi,'-')}-schedule.xls`);
