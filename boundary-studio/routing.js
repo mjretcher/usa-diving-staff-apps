@@ -125,6 +125,72 @@ function defaultRouting(levelCount, finalLevel){
   return out;
 }
 
+/* ---------- the CCE 2027 rule proposal, as routes ----------
+   The final rule proposal the CCE sent to the Board on 8 Dec 2026 (Articles
+   303, 305, 306 and the average-score section), hardcoded as the 2027 default
+   (Mike, 2026-12-08). Pending Board approval, so it is labelled as proposed.
+   Three levels: Regionals (12) -> Zones (6) -> Junior Nationals.
+     Regionals: springboard top 18 US citizens to Zones, all age groups A-D.
+                Platform needs no Regional qualification (open entry at Zones).
+     Zones:     springboard 1-4 to JN semifinal, 5-12 to JN prelims;
+                platform    1-4 to JN semifinal, 5-9  to JN prelims.
+     JN:        prelims top 9 to the semifinal, semifinal top 12 to the final.
+   Replacement floors, the foreign-diver rules and the average-score bars are
+   not place bands, so they are carried as text (CCE2027.rules), not routes. */
+function platformCells(){
+  const out = [];
+  ['A','B','C','D'].forEach(a => ['G','B'].forEach(g => out.push(a + g + 'P')));
+  return out;
+}
+function cce2027Routing(){
+  const none = {}, plat9 = {};
+  platformCells().forEach(c => { none[c] = {lo: 1, hi: 0}; plat9[c] = {lo: 5, hi: 9}; });
+  return [
+    {rounds: [{key: 'final'}],
+     routes: [{from: 'final', lo: 1, hi: 18, to: {level: 1, round: 'final'}, byCell: none}]},
+    {rounds: [{key: 'final'}],
+     routes: [{from: 'final', lo: 1, hi: 4,  to: {level: 2, round: 'semi'}},
+              {from: 'final', lo: 5, hi: 12, to: {level: 2, round: 'prelim'}, byCell: plat9}]},
+    {rounds: [{key: 'prelim'}, {key: 'semi'}, {key: 'final'}],
+     routes: [{from: 'prelim', lo: 1, hi: 9,  to: {level: 2, round: 'semi'}},
+              {from: 'semi',   lo: 1, hi: 12, to: {level: 2, round: 'final'}}]},
+  ];
+}
+const CCE2027 = {
+  id: 'bi:cce2027',
+  name: 'CCE 2027 rules (proposed, pending Board approval)',
+  status: 'Proposed. Sent by the CCE to the USA Diving Board of Directors, December 2026; not yet approved.',
+  levelNames: ['Regionals', 'Zones', 'Junior Nationals'],
+  rules: [
+    ['Regionals (Art. 306)', [
+      'Twelve Regional Championships. They are the qualifying meet for every junior age group (A, B, C and D) in individual springboard.',
+      'Top 18 eligible US citizens in each springboard event qualify to their Zone. Foreign divers finishing in the top 18 do not take one of those spots.',
+      'A qualifier who declines is replaced by the next eligible US citizen in order of finish until 18 US citizens are identified.',
+      'Platform at Zones needs no Regional qualification (membership, age group and eligibility rules still apply).',
+      'Hosts are encouraged to add platform, Future Champions and synchro events, with USA Diving approval; they do not change springboard qualification.']],
+    ['Zones (Art. 305)', [
+      'Six Zone Championships.',
+      'Springboard: places 1-4 go straight to the Junior Nationals semifinal (replacements no lower than 8th); places 5-12 go to the preliminaries (replacements no lower than 18th).',
+      'Platform: places 1-4 go straight to the semifinal (replacements no lower than 7th); places 5-9 go to the preliminaries (replacements no lower than 12th).',
+      'When foreign divers sit in qualifying places, more US citizens are added in order of finish to keep the full number of US citizen spots.']],
+    ['Junior Nationals (Art. 303)', [
+      'Every individual springboard and platform event runs preliminaries, semifinal and final.',
+      'Preliminaries: full required list; top 9 US citizens advance to the semifinal.',
+      'Semifinal: Zone direct qualifiers plus the 9 from the preliminaries, full required list; top 12 US citizens go to the final.',
+      'Final: optional dives only, added to the limit-dive scores carried from the semifinal.',
+      'Split boards may be used in the preliminaries and semifinal. Former 303(p) (meet director builds the schedule) is struck: the schedule is set by the National Office with the CCE and HP.']],
+    ['Foreign divers (Art. 102)', [
+      'Follows the current rulebook, Article 102: non-US citizens never take a qualifying spot or medal from a US citizen at Region and Zone events.',
+      'Foreign divers qualify only through their actual finishing place and are never moved into a spot through another diver withdrawing; replacement spots go only to eligible US citizens.',
+      'A non-US citizen competes at Junior Nationals only if the HP Department and the CCE decide so.']],
+    ['Qualifying by average score', [
+      'Regionals to Zones: the average of the 18th-place score (or last place in a smaller field) in each event across all Regionals.',
+      'Zones to the JN semifinal: the average 4th-place score; Zones to the JN preliminaries: the average 12th-place score (springboard).',
+      'Any score outside one standard deviation of the average (DiveMeets.com) is dropped and the average recalculated. Divers at or above it may advance.']],
+  ],
+  notProjected: 'Replacement floors, foreign-diver adjustments and average-score qualifiers are not place bands, so the projection counts the place bands only.',
+};
+
 /* ---------- validation ----------
    Overlapping bands double-count athletes and gaps silently drop them. Both
    produce a plausible-looking number, which is the dangerous kind of wrong, so
@@ -692,7 +758,7 @@ function capacityTotal(routing, L, round, groupCount, cells){
 
 window.QualRouting = {
   ROUND_ORDER, ROUND_NAME, roundsOf, bandCount, entryRound, routeCount, quotaOf, capOf,
-  defaultRouting, validate, project, sizeAt, entriesAt, entriesCellAt, describe,
+  defaultRouting, cce2027Routing, CCE2027, validate, project, sizeAt, entriesAt, entriesCellAt, describe,
   estimateDivers, diversAt, boardShare, meanEvents,
   billableEntries, billableByGroup, revenue,
   capacityAt, capacityTotal,

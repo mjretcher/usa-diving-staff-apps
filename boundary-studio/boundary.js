@@ -3797,11 +3797,50 @@ async function listPathways(){
     scen = (r.rows || []).filter(x => x.id !== S.scenarioId)
       .map(x => ({id: 'sc:' + x.id, name: x.name, levels: +x.levels, u: x.u, src: 'scenario'}));
   } catch(e){ console.warn('scenario pathways', e); }
-  return lib.concat(scen);
+  const C = QR() && QR().CCE2027;
+  const built = C ? [{id: C.id, name: C.name, levels: C.levelNames.length, u: 'Dec 8', src: 'builtin'}] : [];
+  return built.concat(lib, scen);
+}
+
+/* ---------- the CCE 2027 rules, built in ----------
+   The CCE's final rule proposal (8 Dec 2026), hardcoded as the 2027 default
+   so it never depends on a library row (Mike, 2026-12-08). It is what the
+   default proposal opens under. Still pending Board approval, and every place
+   it shows says so. */
+function isCce2027(){ return !!(S.pathSaved && QR() && QR().CCE2027 && S.pathSaved.id === QR().CCE2027.id); }
+function cce2027Pathway(){
+  const C = QR().CCE2027;
+  return {name: C.name, data: {v: 1, levels: 3, routing: QR().cce2027Routing(), arrival: null, seedPool: null,
+    levelNames: C.levelNames.slice(), firstStopAll: true, platformReal: true}};
+}
+/* Put the CCE 2027 rules under the proposal on screen. Quiet when it is the
+   default proposal opening (no undo step, no message, nothing to save). */
+function applyCce2027(quiet){
+  if (!QR() || !QR().CCE2027) return;
+  const p = cce2027Pathway().data;
+  if (!quiet) pushUndo();
+  const fit = adaptPathway(p);
+  S.routing = fit.routing; S._ownRouting = true;
+  S.arrival = null; S.seedPool = null; S.firstStopAll = true; S.platformReal = true;
+  S.pathName = QR().CCE2027.name; S.pathSaved = {id: QR().CCE2027.id, name: QR().CCE2027.name};
+  S.pathDirty = false; S.pathNotes = fit.notes && fit.notes.length ? fit.notes : null;
+  syncRouting();
+}
+function cce2027RulesHtml(atlas){
+  if (!isCce2027()) return '';
+  const C = QR().CCE2027;
+  const pill = `<span class="${atlas ? 'atl-tag amber' : 'bs-arr-m warn'}">Proposed &middot; pending Board approval</span>`;
+  return `<details class="bs-tiers bs-cce27" style="margin:8px 0;padding:8px 10px;border:1px solid #f0c36d;border-radius:8px;background:#fffaf0">
+    <summary><b>2027 qualification rules (CCE proposal)</b> ${pill}</summary>
+    <div class="note" style="margin:6px 0">${esc(C.status)}</div>
+    ${C.rules.map(([h, items]) => `<div style="margin-top:6px"><b>${esc(h)}</b><ul style="margin:2px 0 0 18px;padding:0">${items.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>`).join('')}
+    <div class="note" style="margin-top:6px">${esc(C.notProjected)}</div>
+  </details>`;
 }
 
 /* One saved pathway, from the library or from a saved scenario. */
 async function fetchPathway(id){
+  if (QR() && QR().CCE2027 && id === QR().CCE2027.id) return cce2027Pathway();
   if (String(id).startsWith('sc:')){
     const r = await NEON.query('SELECT name, data FROM membership.boundary_scenarios WHERE id=$1', [id.slice(3)]);
     if (!r.rows || !r.rows.length) return null;
@@ -3817,10 +3856,12 @@ async function fetchPathway(id){
 function pathwayOptions(){
   const L = S.pathList || [];
   const opt = p => `<option value="${esc(p.id)}" ${S.pathSaved&&S.pathSaved.id===p.id?'selected':''}>${esc(p.name)} · ${p.levels} level${p.levels===1?'':'s'}${p.u ? ' · ' + esc(p.u) : ''}</option>`;
-  const lib = L.filter(p => p.src !== 'scenario'), sc = L.filter(p => p.src === 'scenario');
+  const bi = L.filter(p => p.src === 'builtin');
+  const lib = L.filter(p => p.src !== 'scenario' && p.src !== 'builtin'), sc = L.filter(p => p.src === 'scenario');
   if (!S.pathList) return '<option value="" disabled>Loading…</option>';
   if (!L.length) return '<option value="" disabled>No saved pathways or proposals yet</option>';
-  return (lib.length ? `<optgroup label="Pathway library">${lib.map(opt).join('')}</optgroup>` : '')
+  return (bi.length ? `<optgroup label="2027 default">${bi.map(opt).join('')}</optgroup>` : '')
+    + (lib.length ? `<optgroup label="Pathway library">${lib.map(opt).join('')}</optgroup>` : '')
     + (sc.length ? `<optgroup label="From a saved proposal">${sc.map(opt).join('')}</optgroup>` : '');
 }
 
@@ -3858,6 +3899,9 @@ async function loadPathway(id){
     S.routing = fit.routing;
     if (p.arrival) S.arrival = p.arrival;
     if (p.seedPool) S.seedPool = p.seedPool;
+    if (p.firstStopAll != null) S.firstStopAll = !!p.firstStopAll;
+    if (p.platformReal != null) S.platformReal = !!p.platformReal;
+    S._ownRouting = true;
     S.pathName = r.rows[0].name;
     S.pathSaved = {id, name: r.rows[0].name};
     S.pathDirty = false;
@@ -3872,6 +3916,7 @@ async function deletePathway(){
   const id = (document.getElementById('bsPathLoad') || {}).value;
   if (!id) { msg('Choose a saved pathway first.'); return; }
   if (String(id).startsWith('sc:')) { msg('That pathway belongs to a saved proposal — delete or change the proposal itself.'); return; }
+  if (String(id).startsWith('bi:')) { msg('The CCE 2027 rules are built in and cannot be deleted.'); return; }
   const nm = (S.pathList || []).find(p => p.id === id);
   if (!await bsConfirm({title:'Delete this saved pathway?', danger:true, okLabel:'Delete',
     body:`<p class="bs-dlg-p">Removes <b>${esc(nm ? nm.name : id)}</b> from the library. Maps that used it keep
@@ -3972,7 +4017,7 @@ function renderPathwayLibrary(){
   const embedded = !!(S.routing && S.routing.length);
   const inLib    = !!(S.pathSaved && S.pathSaved.id);
   const label = inLib
-    ? `<b>${esc(S.pathSaved.name)}</b>${S.pathDirty ? ' <span class="bs-arr-m warn">edited since loaded</span>' : ' <span class="bs-arr-m">from the library</span>'}`
+    ? `<b>${esc(S.pathSaved.name)}</b>${S.pathDirty ? ' <span class="bs-arr-m warn">edited since loaded</span>' : isCce2027() ? ' <span class="bs-arr-m warn">2027 default &middot; proposed, pending Board approval</span>' : ' <span class="bs-arr-m">from the library</span>'}`
     : embedded
       ? `<b>${esc(S.scenarioName || 'this map')}&rsquo;s own pathway</b> <span class="bs-arr-m warn">not in the library</span>`
       : `<b>Current published rules</b> <span class="bs-arr-m warn">nothing saved &mdash; built from defaults</span>`;
@@ -5914,7 +5959,7 @@ function renderPathway(){
       <li class="bs-prob warn"><b>Loaded "${esc(S.pathName)}" onto a different structure.</b>
         ${S.pathNotes.map(n=>esc(n)).join(' ')} Check the routes before reading the numbers.</li></ul>` : ''}
     ${probs ? `<ul class="bs-probs">${probs}</ul>` : ''}
-    ${M==='structure' ? renderPathwayLibrary() + levels : ''}
+    ${M==='structure' ? renderPathwayLibrary() + cce2027RulesHtml(false) + levels : ''}
     ${M==='projection' ? renderPathwayBreakdown(res) + renderMeetManifest(res) : ''}
     ${M==='money'      ? renderFinancials() + renderYearFill() + `<details class="bs-tiers"><summary>What it costs an athlete to go</summary>${renderAthleteCost()}</details>` : ''}
     ${M==='schedule'   ? renderScheduleInspector(res) : ''}
@@ -7136,6 +7181,8 @@ function applyScenarioData(id, row, d){
     S.undo.length = 0; S.redo.length = 0; S.palOpen = null;
     if (S.compare && S.compare.id === id) S.compare = null;
     applyOfficialSeason();
+    // The default 2027 proposal always runs under the built-in CCE 2027 rules.
+    if (id === DEFAULT_OPEN && !row.draft) applyCce2027(true);
     repaintAll(); renderPanel();
   }
 }
@@ -7194,7 +7241,7 @@ async function openWhereLeftOff(){
       } else id = null;
     }
     if (draft){
-      applyScenarioData(draft.id && id ? draft.id : null, {name: draft.name, owner: draft.owner, u: draft.savedAt}, draft.d);
+      applyScenarioData(draft.id && id ? draft.id : null, {name: draft.name, owner: draft.owner, u: draft.savedAt, draft: true}, draft.d);
       if (!(draft.id && id)){ S.scenarioId = null; S.scenarioName = draft.name || ''; }
       S.dirty = true;
       msg('Your unsaved changes are back on screen. Save the proposal to keep them.');
@@ -10645,7 +10692,7 @@ function atlasPathwayHtml(res){
         <button class="atl-link quiet" id="bsPathDel" title="Delete the selected saved pathway">Delete saved</button>
         <button class="atl-link quiet" id="bsPathReset">Back to published rules</button></div>
     </div>
-    <div class="atl-note">Pathway in use: <b>${esc(currentPathwayLabel())}</b>${inLib ? (S.pathDirty ? ' <span class="atl-tag amber">edited since loaded</span>' : ' <span class="atl-tag">from the library</span>') : ' <span class="atl-tag amber">not in the library</span>'}
+    <div class="atl-note">Pathway in use: <b>${esc(currentPathwayLabel())}</b>${inLib ? (S.pathDirty ? ' <span class="atl-tag amber">edited since loaded</span>' : isCce2027() ? ' <span class="atl-tag amber">2027 default · proposed, pending Board approval</span>' : ' <span class="atl-tag">from the library</span>') : ' <span class="atl-tag amber">not in the library</span>'}
       · <span class="atl-focus" style="display:inline-flex">Showing <select class="atl-sel" id="bsPathFocus" style="padding:3px 6px">
           <option value="all" ${(!S.bdCell||S.bdCell==='all')?'selected':''}>every event and age group</option>
           ${['A','B','C','D'].map(a=>`<optgroup label="${esc(AGE_LBL[a])}">` + ['G','B'].map(g=>['1','3','P'].map(d=>{
@@ -10653,6 +10700,7 @@ function atlasPathwayHtml(res){
           }).join('')).join('') + '</optgroup>').join('')}</select></span></div>
     ${S.pathNotes && S.pathNotes.length ? `<div class="atl-probs"><div class="atl-warn amber"><b>Loaded "${esc(S.pathName)}" onto a different structure.</b> ${S.pathNotes.map(n=>esc(n)).join(' ')} Check the routes before reading the numbers.</div></div>` : ''}
     ${probs ? `<div class="atl-probs">${probs}</div>` : ''}
+    ${cce2027RulesHtml(true)}
     <div class="atl-cards">${cards}</div>
     <p class="atl-foot-p"><b>Entries are not people.</b> Athletes commonly contest two or three events, so entries tell you
       what a session costs and how long it runs, while divers tell you how many bodies need a bed and an award.
