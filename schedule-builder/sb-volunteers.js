@@ -444,7 +444,7 @@ function printVolunteers(mode) {
       });
       volExtras(v.sess.id).forEach(x => { if (!volClean(x.name)) rows.push({ g, v, what: 'Whole session', when: tm(v.t.eventStartMinutes, v.t.sessionEndMinutes), roles: [volClean(x.label) || 'Other'], note: '' }); });
     }));
-    body = rows.length ? `<table class="vp-tbl vp-holes"><colgroup><col style="width:9%"><col style="width:9%"><col style="width:24%"><col style="width:16%"><col style="width:24%"><col style="width:18%"></colgroup>
+    body = rows.length ? `<table class="vp-tbl vp-holes"><colgroup><col style="width:12%"><col style="width:10%"><col style="width:26%"><col style="width:17%"><col style="width:17%"><col style="width:18%"></colgroup>
       <thead><tr><th>Day</th><th>Session</th><th>Event</th><th>Time</th><th>Still needed</th><th>On the event, role not set</th></tr></thead><tbody>
       ${rows.map(r => `<tr><td>${esc(r.g.label)}</td><td>${esc(r.v.sess.title || '')}</td><td class="b">${esc(r.what)}</td><td class="m">${esc(r.when)}</td><td class="hole">${r.roles.map(esc).join('<br>')}</td><td class="nt">${esc(r.note)}</td></tr>`).join('')}
       </tbody></table>` : '<p class="vp-none">Every spot has a name.</p>';
@@ -464,7 +464,7 @@ function printVolunteers(mode) {
     }).join('') || '<p class="vp-none">Nobody entered yet.</p>';
   } else {
     sub = 'Volunteer coverage';
-    body = byDay.map(g => `<div class="vp-day">${esc(g.label)}</div>` + g.items.map(v => {
+    body = byDay.map(g => g.items.map((v, vi) => {
       const cov = volSessCoverage(v), peak = volPeak(v);
       const rows = v.evs.map(ev => {
         const c = volEvCoverage(ev), crew = c.crew;
@@ -479,15 +479,27 @@ function printVolunteers(mode) {
       }).join('');
       const ex = volExtras(v.sess.id).map(x => `<tr><td class="b">${esc(volClean(x.label) || 'Other')}</td><td colspan="3" class="${volClean(x.name) ? '' : 'hole'}">${esc(volClean(x.name) || 'OPEN')}</td></tr>`).join('');
       const status = (cov.open ? `<span class="st bad">${cov.open} open</span>` : '') + (cov.waiting ? ` <span class="st warn">${cov.waiting} need a role</span>` : '') + (!cov.open && !cov.waiting ? '<span class="st ok">Covered</span>' : '');
-      return `<section class="vp-sess"><div class="vp-sh"><b>${esc(v.sess.title || 'Session')}</b><span>${esc(tm(v.t.eventStartMinutes, v.t.sessionEndMinutes))}</span><span>${peak.people} people${peak.events > 1 ? `, ${peak.events} events at once` : ''}</span><i></i>${status}</div>
+      return `<section class="vp-sess">${vi === 0 ? `<div class="vp-day">${esc(g.label)}</div>` : ''}<div class="vp-sh"><b>${esc(v.sess.title || 'Session')}</b><span>${esc(tm(v.t.eventStartMinutes, v.t.sessionEndMinutes))}</span><span>${peak.people} people${peak.events > 1 ? `, ${peak.events} events at once` : ''}</span><i></i>${status}</div>
         <table class="vp-tbl vp-cov"><colgroup><col style="width:31%"><col><col><col></colgroup><thead><tr><th>Event</th>${VOL_ROLES.map(r => `<th>${esc(r.l)}</th>`).join('')}</tr></thead><tbody>${rows}${ex}</tbody></table></section>`;
     }).join('')).join('');
   }
 
-  const html = `<div class="vp-hd"><div><div class="vp-meet">${esc(title)}</div><div class="vp-sub">${esc(sub)} · ${esc(dayName)}</div></div>
-      <div class="vp-tot"><span><b>${tot.need}</b> spots</span><span><b>${tot.filled}</b> filled</span>${tot.waiting ? `<span><b>${tot.waiting}</b> need a role</span>` : ''}<span class="${tot.open ? 'r' : ''}"><b>${tot.open}</b> open</span></div></div>
-    <div class="vp-body">${body}</div>
-    <div class="vp-ft"><span>${esc(typeof tzNote === 'function' ? tzNote() : '')} · Printed ${esc(new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</span><span>Announcer · Gen 7 / DiveMeets · Score writer for every event</span></div>`;
+  const printed = new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const tzTxt = typeof tzNote === 'function' ? tzNote() : '';
+  // Chrome and Safari print their own header and footer (URL, date, page
+  // title) inside the page margin. A zero @page margin removes them; the
+  // repeating thead/tfoot of this frame table then supplies the margins and a
+  // header and footer of our own on every sheet.
+  const html = `<table class="vp-frame">
+    <thead><tr><td><div class="vp-run"><span class="vp-runm">${esc(title)}</span><span>${esc(sub)} · ${esc(dayName)}</span></div></td></tr></thead>
+    <tfoot><tr><td><div class="vp-ft"><span>USA Diving${tzTxt ? ' · ' + esc(tzTxt) : ''}</span><span>Printed ${esc(printed)}</span></div></td></tr></tfoot>
+    <tbody><tr><td>
+      <div class="vp-hd"><div><div class="vp-meet">${esc(title)}</div><div class="vp-sub">${esc(sub)} · ${esc(dayName)}</div></div>
+        <div class="vp-tot"><span><b>${tot.need}</b> spots</span><span><b>${tot.filled}</b> filled</span>${tot.waiting ? `<span><b>${tot.waiting}</b> need a role</span>` : ''}<span class="${tot.open ? 'r' : ''}"><b>${tot.open}</b> open</span></div></div>
+      <div class="vp-key">Each event needs an Announcer, a Gen 7 / DiveMeets operator and a Score writer. <b class="k-open">OPEN</b> = nobody yet. <b class="k-role">Role not set</b> = on the event, seat not decided.</div>
+      <div class="vp-body">${body}</div>
+    </td></tr></tbody>
+  </table>`;
 
   const w = window.open('', '_blank');
   if (!w) { toast('Pop-up blocked. Allow pop-ups for this site and try again.', 5000); return; }
@@ -502,22 +514,33 @@ const VOL_PRINT_CSS = `
 *{box-sizing:border-box;margin:0;padding:0}
 :root{--navy:#171F69;--red:#E31937;--pool:#009AC7;--sky:#8FC3EA;--gray:#5F6062}
 html,body{background:#fff;font-family:'Inter',system-ui,sans-serif;color:#1a1c2e;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-@page{size:letter portrait;margin:0.4in}
-.vp-hd{background:var(--navy);color:#fff;padding:11px 16px;display:flex;align-items:center;justify-content:space-between;gap:16px;border-bottom:3px solid var(--pool)}
-.vp-meet{font-size:15px;font-weight:800;line-height:1.15}
-.vp-sub{font-size:9.5px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--sky);margin-top:2px}
+@page{size:letter portrait;margin:0}
+body{padding:0 0.45in}
+.vp-frame{width:100%;border-collapse:collapse}
+.vp-frame>thead>tr>td,.vp-frame>tfoot>tr>td,.vp-frame>tbody>tr>td{padding:0}
+.vp-run{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;padding:0.32in 0 6px;margin-bottom:10px;border-bottom:1px solid #D9DEE8;font-size:8.5px;font-weight:600;color:var(--gray);letter-spacing:.04em;text-transform:uppercase}
+.vp-runm{color:var(--navy);font-weight:800;text-transform:none;letter-spacing:0;font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:65%}
+.vp-ft{display:flex;justify-content:space-between;margin-top:10px;padding:6px 0 0.3in;border-top:2px solid var(--navy);font-size:8.5px;color:var(--gray)}
+.vp-hd{background:var(--navy);color:#fff;padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:16px;border-bottom:3px solid var(--pool);border-radius:6px 6px 0 0}
+.vp-meet{font-size:15px;font-weight:800;line-height:1.2}
+.vp-sub{font-size:9.5px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--sky);margin-top:3px}
 .vp-tot{display:flex;gap:12px;font-size:10px;color:#dfe5ff;white-space:nowrap}
 .vp-tot b{font-family:'JetBrains Mono',monospace;font-size:13px;color:#fff;margin-right:3px}
-.vp-body{padding:10px 2px 4px}
-.vp-day{font-size:12px;font-weight:800;color:var(--navy);text-transform:uppercase;letter-spacing:.06em;margin:12px 0 6px;padding-bottom:3px;border-bottom:2px solid var(--navy)}
-.vp-sess{break-inside:avoid;page-break-inside:avoid;margin-bottom:12px}
+.vp-key{font-size:9px;color:var(--gray);padding:6px 2px 2px}
+.vp-key b{font-weight:800;padding:0 4px;border-radius:3px}
+.k-open{background:#FDE8EB;color:#B91230}.k-role{background:#FFFBEB;color:#B45309}
+.vp-body{padding:8px 0 0}
+.vp-day{font-size:12px;font-weight:800;color:var(--navy);text-transform:uppercase;letter-spacing:.06em;margin:6px 0 8px;padding-bottom:3px;border-bottom:2px solid var(--navy)}
+.vp-sess{break-inside:avoid;page-break-inside:avoid;margin-bottom:14px}
+.vp-sess .vp-day{margin-top:4px}
 .vp-sh{display:flex;align-items:baseline;gap:10px;font-size:10px;color:var(--gray);margin-bottom:4px}
 .vp-sh b{font-size:12px;color:#1a1c2e}
 .vp-sh i{flex:1}
 .st{font-size:9px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;padding:2px 7px;border-radius:4px}
 .st.ok{background:#ECFDF5;color:#047857}.st.warn{background:#FFFBEB;color:#B45309}.st.bad{background:#FDE8EB;color:#B91230}
 .vp-tbl{width:100%;border-collapse:collapse;table-layout:fixed}
-.vp-holes td{font-size:9.5px}.vp-holes td.m{white-space:nowrap}
+.vp-tbl tr{break-inside:avoid;page-break-inside:avoid}
+.vp-holes td{font-size:9.5px}.vp-holes td:nth-child(-n+2),.vp-holes td.m{white-space:nowrap}
 .vp-tbl th{background:#F2F4F8;color:var(--navy);font-size:8px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;text-align:left;padding:4px 7px;border-bottom:1px solid #D9DEE8}
 .vp-tbl td{padding:5px 7px;font-size:10.5px;vertical-align:top;border-bottom:1px solid #E6E9F0}
 .vp-tbl td.b{font-weight:700}
@@ -527,6 +550,7 @@ html,body{background:#fff;font-family:'Inter',system-ui,sans-serif;color:#1a1c2e
 .vp-tbl td.hole{background:#FDE8EB;color:#B91230;font-weight:800;letter-spacing:.04em}
 .vp-tbl td.na{color:#9aa1b5;font-style:italic}
 .vp-tbl td.dup,.vp-tbl tr.dupr td{background:#FFF7E6}
+.vp-cov tr:has(+ tr.un) td{border-bottom:none}
 .vp-tbl tr.un td{font-size:9.5px;color:#B45309;padding-top:0;border-bottom:1px solid #E6E9F0}
 .vp-tbl td.nt{font-size:9.5px;color:#B45309}
 .dupt{color:#B45309;font-size:9px;margin-left:6px}
@@ -535,5 +559,5 @@ html,body{background:#fff;font-family:'Inter',system-ui,sans-serif;color:#1a1c2e
 .vp-pn span{font-size:9.5px;font-weight:600;color:var(--gray)}
 .vp-person td.w1{width:110px}.vp-person td.w2{width:150px}.vp-person td.w3{width:80px}
 .vp-none{font-size:12px;color:var(--gray);padding:20px 0}
-.vp-ft{display:flex;justify-content:space-between;padding:7px 4px 0;border-top:2px solid var(--navy);font-size:8.5px;color:var(--gray);margin-top:8px}
+@media screen{body{max-width:8.5in;margin:0 auto;background:#fff}}
 `;
