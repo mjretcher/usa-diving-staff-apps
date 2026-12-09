@@ -487,7 +487,7 @@ function printVolunteers(mode) {
   const html = `<div class="vp-hd"><div><div class="vp-meet">${esc(title)}</div><div class="vp-sub">${esc(sub)} · ${esc(dayName)}</div></div>
       <div class="vp-tot"><span><b>${tot.need}</b> spots</span><span><b>${tot.filled}</b> filled</span>${tot.waiting ? `<span><b>${tot.waiting}</b> need a role</span>` : ''}<span class="${tot.open ? 'r' : ''}"><b>${tot.open}</b> open</span></div></div>
     <div class="vp-body">${body}</div>
-    <div class="vp-ft"><span>Printed ${esc(new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</span><span>Announcer · Gen 7 / DiveMeets · Score writer for every event</span></div>`;
+    <div class="vp-ft"><span>${esc(typeof tzNote === 'function' ? tzNote() : '')} · Printed ${esc(new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</span><span>Announcer · Gen 7 / DiveMeets · Score writer for every event</span></div>`;
 
   const w = window.open('', '_blank');
   if (!w) { toast('Pop-up blocked. Allow pop-ups for this site and try again.', 5000); return; }
