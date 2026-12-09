@@ -3379,6 +3379,7 @@ function renderBar(timed){
         <button class="bb" onclick="openPlanner()" title="Put every event's rounds on days from one grid">Plan events</button>
         ${typeof openFormat==='function'?`<button class="bb" onclick="openFormat()" title="The meet's published rules: finalists, qualifier advancement, dives and DD minimums. Shows the longest each day can run.">Format</button>`:''}
         <button class="bb" onclick="openEntries()">Entries</button>
+        ${typeof openVolunteers==='function'?`<button class="bb" onclick="openVolunteers()" title="Announcer, Gen 7 / DiveMeets operator and score writer for every event">Volunteers</button>`:''}
         ${projectionsApply()?`<button class="bb" onclick="openProjections()">Projections</button>`:((typeof srMeetFamily==='function'&&srMeetFamily())?`<button class="bb" onclick="openSeniorProjections()" title="Last year's fields for this meet beside what the schedule is sized for">Projections</button>`:'')}
         <button class="bb" onclick="openNewSchedule()" title="Start a new schedule — blank or from a template">New</button><button class="bb" onclick="openLibrary()">Library</button>
         <button class="bb icon-only" onclick="openHistory()" title="Version history" ${S.currentLibraryId?'':'disabled'}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 8v4l3 3"/><circle cx="12" cy="12" r="9"/></svg></button>
@@ -4358,6 +4359,7 @@ function renderEditComp(sess,t,timed,intro,buf,cat,sessUsed){
     ${typeof renderBcastSessPanel==='function'?renderBcastSessPanel(sess):''}
     ${typeof renderAnnSessPanel==='function'?renderAnnSessPanel(sess):''}
     ${typeof renderJudgesSessPanel==='function'?renderJudgesSessPanel(sess):''}
+    ${typeof renderVolSessPanel==='function'?renderVolSessPanel(sess):''}
     <div class="fdiv"></div>
     <div class="fsec">Events</div>
     ${sess.events.length>1?renderCombinePanel(sess,t):''}
@@ -6002,7 +6004,8 @@ function renderModal(timed){
     ...(typeof renderLiveTimesModal==='function'?{'live-times':renderLiveTimesModal}:{}),
     ...(typeof renderLiveApproveModal==='function'?{'live-approve':renderLiveApproveModal}:{}),
     ...(typeof renderLivePaceModal==='function'?{'live-pace':renderLivePaceModal}:{}),
-    ...(typeof renderRecoveryModal==='function'?{'live-recovery':renderRecoveryModal}:{})};
+    ...(typeof renderRecoveryModal==='function'?{'live-recovery':renderRecoveryModal}:{}),
+    ...(typeof renderVolModal==='function'?{'volunteers':renderVolModal}:{})};
   const fn=fns[UI.modal];if(!fn)return'';
   return`<div class="modal-bg" onclick="if(event.target===this){UI.modal=null;render()}">${fn(timed)}</div>`;
 }
