@@ -453,74 +453,230 @@ function renumberLevel(L, order){
   syncLevels(); S.dirty = true; repaintAll(); renderPanel();
   return true;
 }
-/* The drag-and-drop dialog. Tiles show the colour, number and the states the
-   area mostly covers; drag one onto another place and the numbers follow. */
+/* The renumber map (Mike, 2026-12-08). Renumbering is done on the map itself:
+   each area shows its number in a badge, the level above (zones, for regions)
+   is drawn as a dashed outline, and dragging one area onto another (or
+   clicking one, then the other) swaps their numbers. The panel says, zone by
+   zone, whether its areas have numbers side by side and share a border, and
+   "Number zone by zone" makes every zone's numbers consecutive in one go
+   (Zone 1 = 1+2, Zone 2 = 3+4 ...). Apply hands the order to renumberLevel,
+   which is one Undo step. */
 function openRenumber(L){
   L = (L == null ? S.tierView : L) | 0;
   const n = groupCountAt(L);
-  if (n < 2) return;
+  if (n < 2 || !S.geo) return;
   const TG = tierGroupsAt(L);
-  const st = TG.groups.map(() => new Map());
-  const stOf = {}; (S.geo && S.geo.counties || []).forEach(c => { stOf[c.f] = c.st; });
-  for (const [f, ri] of Object.entries(S.assign)){
-    if (ri == null || ri < 0 || ri >= S.regions.length) continue;
-    const gi = TG.of[ri], s2 = stOf[f]; if (gi == null || !s2) continue;
-    st[gi].set(s2, (st[gi].get(s2) || 0) + 1);
-  }
-  const where = gi => [...st[gi].entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(e => e[0]).join(', ');
-  const color = gi => (L === 0 ? (S.regions[gi] || {}).color : (TG.groups[gi].colors || [])[0]) || '#64748b';
-  const tok = nm => { const m = /\s(\d+|[A-Za-z])$/.exec(String(nm || '').trim()); return m ? m[1] : ''; };
+  const color = gi => (L === 0 ? (S.regions[gi] && S.regions[gi].color) : tierColorAt(L, gi)) || '#8a94a6';
   const names = TG.groups.map(g => g.name);
+  const parts = names.map(nm => /^(.*\S)\s+(\d+|[A-Za-z])$/.exec(String(nm || '').trim()));
+  const renames = parts.every(m => m && parts[0] && m[1] === parts[0][1]);
+  const numAt = i => renames ? parts[i][2] : String(i + 1);
+  const nameAt = (o, i) => renames ? parts[0][1] + ' ' + parts[i][2] : names[o];
+  const up = S.levels[L + 1] && Array.isArray(S.levels[L + 1].of) && (S.levels[L + 1].groups || []).length > 1 ? S.levels[L + 1] : null;
+  const zoneOf = gi => up ? up.of[gi] : null;
+  const zoneNames = up ? up.groups.map(g => g.name) : [];
+  const downWord = (singulariseLevel(tierName(L)) || 'Area').toLowerCase();
+  const upWord = up ? (singulariseLevel(up.name) || 'Group').toLowerCase() : '';
+  const groupOfCounty = f => { const ri = S.assign[f]; return (ri == null || ri < 0 || ri >= S.regions.length) ? -1 : (TG.of[ri] == null ? -1 : TG.of[ri]); };
+
+  // Areas as paths, a badge spot for each, and the borders between them.
+  const solid = names.map(() => []), pale = names.map(() => []), none = [], cen = names.map(() => []);
+  const gOf = {};
+  for (const c of S.geo.counties){
+    const g = groupOfCounty(c.f); gOf[c.f] = g;
+    if (g < 0){ none.push(c.d); continue; }
+    (countyEmpty(c.f) ? pale : solid)[g].push(c.d);
+    cen[g].push({p: pathCentre(c.d), far: c.st === 'AK' || c.st === 'HI'});
+  }
+  const spot = cen.map(list => {
+    const use = list.some(x => !x.far) ? list.filter(x => !x.far) : list;
+    if (!use.length) return null;
+    const mx = use.reduce((a, x) => a + x.p[0], 0) / use.length, my = use.reduce((a, x) => a + x.p[1], 0) / use.length;
+    let best = use[0].p, bd = 1e18;
+    for (const x of use){ const d = (x.p[0] - mx) ** 2 + (x.p[1] - my) ** 2; if (d < bd){ bd = d; best = x.p; } }
+    return best;
+  });
+  // Shared county edges: the same segment appears in both counties' outlines.
+  const seg = new Map();
+  for (const c of S.geo.counties){
+    const g = gOf[c.f];
+    for (const ring of c.d.split(/(?=M)/)){
+      const pts = ring.match(/-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?/g) || [];
+      for (let i = 0; i + 1 < pts.length; i++){
+        const a = pts[i], b = pts[i + 1]; if (a === b) continue;
+        const k = a < b ? a + '|' + b : b + '|' + a;
+        const e = seg.get(k); if (e) e.push(g); else seg.set(k, [g]);
+      }
+    }
+  }
+  const adj = names.map(() => new Set());
+  const zoneSegs = [], areaSegs = [];
+  for (const [k, gs] of seg){
+    if (gs.length !== 2) continue;            // coastline or the edge of the map
+    const [a, b] = gs; if (a === b) continue;
+    if (a >= 0 && b >= 0){ adj[a].add(b); adj[b].add(a); }
+    const za = a >= 0 ? zoneOf(a) : -1, zb = b >= 0 ? zoneOf(b) : -1;
+    if (up && za !== zb) zoneSegs.push(k); else areaSegs.push(k);
+  }
+  // Join the little segments into long lines so a dash pattern runs smoothly.
+  const chain = keys => {
+    const at = new Map(), used = new Uint8Array(keys.length), sp = keys.map(k => k.split('|'));
+    sp.forEach(([a, b], i) => { for (const p of [a, b]){ const l = at.get(p); if (l) l.push(i); else at.set(p, [i]); } });
+    const next = (p, i) => { const l = at.get(p) || []; for (const j of l) if (!used[j] && j !== i) return j; return -1; };
+    let d = '';
+    for (let i = 0; i < keys.length; i++){
+      if (used[i]) continue; used[i] = 1;
+      const line = [sp[i][0], sp[i][1]];
+      for (let end = 0; end < 2; end++){
+        let p = end ? line[line.length - 1] : line[0], j;
+        while ((j = next(p, -1)) >= 0){ used[j] = 1; const q = sp[j][0] === p ? sp[j][1] : sp[j][0]; if (end) line.push(q); else line.unshift(q); p = q; }
+      }
+      d += 'M' + line.join('L');
+    }
+    return d;
+  };
+  const zoneLine = up ? chain(zoneSegs) : '';
+  const areaLine = chain(areaSegs);
+  const zoneSpot = up ? zoneNames.map((_, z) => { const ps = names.map((_, g) => g).filter(g => zoneOf(g) === z && spot[g]).map(g => spot[g]);
+    if (!ps.length) return null;
+    const cx = ps.reduce((a, p) => a + p[0], 0) / ps.length, cy = ps.reduce((a, p) => a + p[1], 0) / ps.length;
+    // Keep the zone's name clear of every number badge.
+    const all = spot.filter(Boolean), room = (x, y) => Math.min(...all.map(p => Math.hypot((p[0] - x) / 1.6, p[1] - y)));
+    let best = [cx, cy], br = -1;
+    for (const [dx, dy] of [[0,0],[0,-26],[0,26],[-45,0],[45,0],[-40,-24],[40,-24],[-40,24],[40,24],[0,-44],[0,44]]){
+      const r = room(cx + dx, cy + dy) - Math.hypot(dx, dy) * 0.15; if (r > br){ br = r; best = [cx + dx, cy + dy]; } }
+    return best; }) : [];
+
   let order = names.map((_, i) => i);
+  let sel = null;
+  const spotOf = () => { const s = []; order.forEach((o, i) => { s[o] = i; }); return s; };
+
   const ov = document.createElement('div');
   ov.className = 'bsrn-ov';
   ov.innerHTML = `<style>
 .bsrn-ov{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:10000;display:flex;align-items:center;justify-content:center;font-family:Inter,system-ui,sans-serif}
-.bsrn{background:#fff;border-radius:12px;padding:20px 22px;width:min(980px,94vw);max-height:90vh;overflow:auto;box-shadow:0 20px 50px rgba(0,0,0,.3)}
-.bsrn h2{margin:0 0 4px;font-size:20px;color:#171f69}.bsrn p{margin:0 0 14px;color:#5a6480;font-size:13.5px}
-.bsrn-g{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
-.bsrn-t{border:2px solid var(--c);border-radius:10px;padding:10px 12px;cursor:grab;background:#fff;user-select:none;position:relative}
-.bsrn-t.drag{opacity:.4}.bsrn-t.over{box-shadow:0 0 0 3px #171f69}
-.bsrn-t b{display:inline-flex;align-items:center;justify-content:center;min-width:30px;height:30px;border-radius:15px;border:2px solid var(--c);font-size:16px;color:#171f69;margin-right:8px}
-.bsrn-t .nm{font-weight:700;color:#171f69}.bsrn-t .wh{display:block;font-size:12px;color:#5a6480;margin-top:6px}
-.bsrn-t .was{position:absolute;top:8px;right:10px;font-size:11px;color:#b45309;font-weight:600}
-.bsrn-t .sw{display:block;height:6px;border-radius:3px;background:var(--c);margin-top:8px}
-.bsrn-f{display:flex;gap:10px;justify-content:flex-end;margin-top:16px;align-items:center}
-.bsrn-f button{font:inherit;font-size:14px;font-weight:700;border-radius:7px;padding:8px 16px;cursor:pointer;border:1px solid #cdd6e4;background:#fff;color:#171f69}
-.bsrn-f .prim{background:#171f69;color:#fff;border-color:#171f69}.bsrn-f .grow{flex:1}
+.bsrn{background:#fff;border-radius:12px;padding:18px 20px;width:min(1480px,97vw);height:min(900px,94vh);display:flex;flex-direction:column;box-shadow:0 20px 50px rgba(0,0,0,.3)}
+.bsrn h2{margin:0 0 4px;font-size:20px;color:#171f69}.bsrn>p{margin:0 0 10px;color:#5a6480;font-size:13.5px}
+.bsrn-b{flex:1;min-height:0;display:grid;grid-template-columns:1fr 310px;gap:14px}
+.bsrn-m{position:relative;background:#f7f9fc;border:1px solid #e3e8f0;border-radius:10px;min-height:0}
+.bsrn-m svg{width:100%;height:100%;display:block;touch-action:none;user-select:none}
+.bsrn-m [data-g]{cursor:grab}.bsrn-m.dragging,.bsrn-m.dragging [data-g]{cursor:grabbing}
+.bsrn-key{position:absolute;left:10px;bottom:8px;font-size:12px;color:#5a6480;background:rgba(255,255,255,.9);border-radius:6px;padding:4px 8px;display:flex;gap:14px;align-items:center}
+.bsrn-key svg{width:34px;height:8px}
+.bsrn-s{overflow:auto;min-height:0;display:flex;flex-direction:column;gap:8px}
+.bsrn-s h3{margin:2px 0 0;font-size:13px;color:#5a6480;text-transform:uppercase;letter-spacing:.04em}
+.bsrn-z{border:1.5px dashed #171f69;border-radius:9px;padding:8px 10px;cursor:default}
+.bsrn-z.hot{background:#eef2fb}
+.bsrn-z .zh{display:flex;justify-content:space-between;align-items:baseline;font-weight:700;color:#171f69;font-size:14px}
+.bsrn-z .nums{display:flex;gap:5px;flex-wrap:wrap;margin:6px 0 4px}
+.bsrn-z .nums span{display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:26px;border-radius:13px;border:3px solid var(--c);font-weight:700;color:#171f69;font-size:13px;background:#fff;padding:0 3px;cursor:pointer}
+.bsrn-z .nums span.sel{box-shadow:0 0 0 3px #f59e0b}
+.bsrn-z .ok{color:#15803d;font-size:12px;font-weight:600}.bsrn-z .bad{color:#b91c1c;font-size:12px;font-weight:600}
+.bsrn-sum{font-size:13px;font-weight:700;padding:8px 10px;border-radius:8px}.bsrn-sum.ok{background:#effaf3;color:#15803d}.bsrn-sum.bad{background:#fef2f2;color:#b91c1c}
+.bsrn-chg{font-size:12.5px;color:#5a6480}
+.bsrn-f{display:flex;gap:10px;justify-content:flex-end;margin-top:12px;align-items:center}
+.bsrn-f button,.bsrn-s button{font:inherit;font-size:14px;font-weight:700;border-radius:7px;padding:8px 16px;cursor:pointer;border:1px solid #cdd6e4;background:#fff;color:#171f69}
+.bsrn-f .prim{background:#171f69;color:#fff;border-color:#171f69}.bsrn-f .grow{flex:1;font-size:13px;color:#5a6480}
 </style><div class="bsrn" role="dialog" aria-label="Renumber ${esc(tierName(L))}"><h2>Renumber ${esc(tierName(L))}</h2>
-<p>Drag a tile onto another to swap their numbers. Keep going until the order is right, then Apply. The number follows the spot; counties, colours and ${L === 0 ? 'zones' : 'groupings'} stay with each area. Undo puts it back.</p>
-<div class="bsrn-g" id="bsrnG"></div>
-<div class="bsrn-f"><button id="bsrnReset">Start over</button><span class="grow"></span><button id="bsrnCancel">Cancel</button><button class="prim" id="bsrnOk">Apply</button></div></div>`;
+<p>Drag one ${esc(downWord)} onto another to swap their numbers, or click one and then the other.${up ? ` The dashed line is the outline of each ${esc(upWord)}: the aim is numbers side by side inside each outline (3 + 4, 5 + 6).` : ''} Counties, colours${up ? ` and ${esc(up.name.toLowerCase())}` : ''} stay with each area; only the numbers move. Apply when it looks right; Undo puts it back.</p>
+<div class="bsrn-b"><div class="bsrn-m" id="bsrnM"><svg viewBox="0 0 975 610" id="bsrnSvg">
+  <g>${none.length ? `<path d="${none.join('')}" fill="#e6ebf2" stroke="#fff" stroke-width=".3"/>` : ''}
+  ${names.map((_, g) => `<g data-g="${g}">${pale[g].length ? `<path d="${pale[g].join('')}" fill="${color(g)}" fill-opacity=".35" stroke="#fff" stroke-width=".3"/>` : ''}${solid[g].length ? `<path d="${solid[g].join('')}" fill="${color(g)}" stroke="#fff" stroke-width=".3"/>` : ''}</g>`).join('')}</g>
+  <path d="${S.geo.stateMesh}" fill="none" stroke="#fff" stroke-width=".7" stroke-opacity=".8" pointer-events="none"/>
+  <path d="${areaLine}" fill="none" stroke="#334155" stroke-width=".9" stroke-opacity=".55" pointer-events="none"/>
+  ${up ? `<path d="${zoneLine}" fill="none" stroke="#fff" stroke-width="4.2" stroke-linejoin="round" pointer-events="none"/>
+  <path id="bsrnZL" d="${zoneLine}" fill="none" stroke="#171f69" stroke-width="2.4" stroke-dasharray="5 3.5" stroke-linejoin="round" pointer-events="none"/>` : ''}
+  <path id="bsrnHl" d="" fill="none" stroke="#f59e0b" stroke-width="3" pointer-events="none"/>
+  <g id="bsrnZ" pointer-events="none"></g><g id="bsrnBd"></g><g id="bsrnGh" pointer-events="none"></g>
+</svg>${up ? `<div class="bsrn-key"><span><svg viewBox="0 0 34 8"><path d="M0 4H34" stroke="#171f69" stroke-width="2.4" stroke-dasharray="5 3.5"/></svg> ${esc(singulariseLevel(up.name) || 'Group')} outline</span><span><svg viewBox="0 0 34 8"><path d="M0 4H34" stroke="#334155" stroke-width="1.2" stroke-opacity=".6"/></svg> ${esc(singulariseLevel(tierName(L)) || 'Area')} border</span></div>` : ''}</div>
+<div class="bsrn-s" id="bsrnS"></div></div>
+<div class="bsrn-f"><button id="bsrnReset">Start over</button><span class="grow" id="bsrnMsg"></span><button id="bsrnCancel">Cancel</button><button class="prim" id="bsrnOk">Apply</button></div></div>`;
   document.body.appendChild(ov);
-  const g = ov.querySelector('#bsrnG');
-  const parts = names.map(nm => /^(.*\S)\s+(\d+|[A-Za-z])$/.exec(String(nm || '').trim()));
-  const renames = parts.every(m => m && parts[0] && m[1] === parts[0][1]);
+  const svg = ov.querySelector('#bsrnSvg'), M = ov.querySelector('#bsrnM'), side = ov.querySelector('#bsrnS');
+  const bd = ov.querySelector('#bsrnBd'), zl = ov.querySelector('#bsrnZ'), hl = ov.querySelector('#bsrnHl'), gh = ov.querySelector('#bsrnGh');
+  const areaD = g => solid[g].join('') + pale[g].join('');
+  const connected = ids => { if (ids.length < 2) return true; const want = new Set(ids), seen = new Set([ids[0]]), q = [ids[0]];
+    while (q.length){ const x = q.pop(); adj[x].forEach(y => { if (want.has(y) && !seen.has(y)){ seen.add(y); q.push(y); } }); } return seen.size === ids.length; };
+  const badge = (g, x, y, txt, ring, extra) => { const w = Math.max(26, String(txt).length * 9 + 14);
+    return `<g data-g="${g}" transform="translate(${x.toFixed(1)} ${y.toFixed(1)})"${extra || ''}><rect x="${-w/2}" y="-13" width="${w}" height="26" rx="13" fill="#fff" stroke="${ring}" stroke-width="3.5"/>`
+      + `<text text-anchor="middle" y="5.5" font-size="15" font-weight="800" fill="#171f69" font-family="Inter,sans-serif">${esc(txt)}</text></g>`; };
   const draw = () => {
-    g.innerHTML = order.map((o, i) => {
-      const newName = renames ? parts[0][1] + ' ' + parts[i][2] : names[o];
-      return `<div class="bsrn-t" draggable="true" data-i="${i}" style="--c:${color(o)}">
-        <b>${esc(renames ? parts[i][2] : tok(names[o]) || (i + 1))}</b><span class="nm">${esc(newName)}</span>
-        ${o !== i ? `<span class="was">was ${esc(tok(names[o]) || names[o])}</span>` : ''}
-        <span class="wh">${esc(where(o) || 'No counties')}</span><span class="sw"></span></div>`; }).join('');
+    const sp = spotOf();
+    bd.innerHTML = names.map((_, g) => { const p = spot[g]; if (!p) return '';
+      const moved = sp[g] !== g;
+      return badge(g, p[0], p[1], numAt(sp[g]), sel === g ? '#f59e0b' : color(g))
+        + (moved ? `<text x="${p[0].toFixed(1)}" y="${(p[1] + 24).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#b45309" stroke="#fff" stroke-width="2.5" paint-order="stroke" pointer-events="none" font-family="Inter,sans-serif">was ${esc(numAt(g))}</text>` : ''); }).join('');
+    hl.setAttribute('d', sel == null ? '' : areaD(sel));
+    let bad = 0;
+    if (up){
+      zl.innerHTML = zoneNames.map((nm, z) => { const p = zoneSpot[z]; if (!p) return ''; const w = nm.length * 6.2 + 16;
+        return `<g transform="translate(${p[0].toFixed(1)} ${p[1].toFixed(1)})"><rect x="${-w/2}" y="-9" width="${w}" height="17" rx="8.5" fill="#171f69" fill-opacity=".85"/><text text-anchor="middle" y="3.6" font-size="10" font-weight="700" fill="#fff" font-family="Inter,sans-serif">${esc(nm)}</text></g>`; }).join('');
+      const rows = zoneNames.map((nm, z) => {
+        const kids = names.map((_, g) => g).filter(g => zoneOf(g) === z).sort((a, b) => sp[a] - sp[b]);
+        if (!kids.length) return '';
+        const nums = kids.map(g => sp[g]);
+        const run = nums[nums.length - 1] - nums[0] === nums.length - 1;
+        const touch = connected(kids);
+        if (!run || !touch) bad++;
+        return `<div class="bsrn-z" data-z="${z}"><div class="zh"><span>${esc(nm)}</span><small>${kids.length} ${esc(kids.length === 1 ? downWord : tierName(L).toLowerCase())}</small></div>
+          <div class="nums">${kids.map(g => `<span data-pick="${g}" style="--c:${color(g)}" class="${sel === g ? 'sel' : ''}" title="${esc(nameAt(g, sp[g]))}">${esc(numAt(sp[g]))}</span>`).join('')}</div>
+          ${kids.length < 2 ? '' : run ? '<div class="ok">&#10003; Numbers side by side</div>' : '<div class="bad">&#9888; Numbers not side by side</div>'}
+          ${kids.length < 2 ? '' : touch ? '<div class="ok">&#10003; Share a border</div>' : '<div class="bad">&#9888; Don\'t share a border</div>'}</div>`;
+      }).join('');
+      const nb = zoneNames.filter((_, z) => names.some((_, g) => zoneOf(g) === z)).length;
+      side.innerHTML = `<div class="bsrn-sum ${bad ? 'bad' : 'ok'}">${bad ? `${bad} of ${nb} ${esc(up.name.toLowerCase())} need a look` : `Every ${esc(upWord)} has its numbers side by side`}</div>
+        <button id="bsrnAuto" title="Give each ${esc(upWord)} consecutive numbers, in ${esc(upWord)} order, keeping the order inside each">Number ${esc(upWord)} by ${esc(upWord)}</button>
+        <h3>${esc(up.name)}</h3>${rows}`;
+      ov.querySelector('#bsrnAuto').onclick = () => {
+        const byZ = zoneNames.map(() => []), loose = [];
+        order.forEach(o => { const z = zoneOf(o); (z != null && byZ[z] ? byZ[z] : loose).push(o); });
+        order = [].concat(...byZ, loose); sel = null; draw(); say('Numbered ' + upWord + ' by ' + upWord + '. Swap any pair to fine-tune.');
+      };
+    } else {
+      side.innerHTML = `<h3>${esc(tierName(L))}</h3>` + order.map((o, i) => `<div class="bsrn-z" style="border-style:solid;border-color:${color(o)}"><div class="zh"><span>${esc(numAt(i))} &middot; ${esc(nameAt(o, i))}</span>${o !== i ? `<small style="color:#b45309">was ${esc(numAt(o))}</small>` : ''}</div></div>`).join('');
+    }
+    const changed = order.filter((o, i) => o !== i).length;
+    ov.querySelector('#bsrnOk').disabled = !changed;
   };
-  draw();
-  let from = null;
-  g.addEventListener('dragstart', e => { const t = e.target.closest('.bsrn-t'); if (!t) return; from = +t.dataset.i; t.classList.add('drag'); e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', String(from)); } catch(_){} });
-  g.addEventListener('dragend', () => { from = null; draw(); });
-  g.addEventListener('dragover', e => { const t = e.target.closest('.bsrn-t'); if (!t || from == null) return; e.preventDefault();
-    g.querySelectorAll('.over').forEach(x => x.classList.remove('over')); t.classList.add('over'); });
-  g.addEventListener('drop', e => { const t = e.target.closest('.bsrn-t'); if (!t || from == null) return; e.preventDefault();
-    const to = +t.dataset.i; if (to === from) return;
-    // Swap the two spots: what Mike means by moving one number onto another.
-    const a = order[from]; order[from] = order[to]; order[to] = a; from = null; draw(); });
+  const msgEl = ov.querySelector('#bsrnMsg');
+  const say = t => { msgEl.textContent = t; };
+  const swap = (a, b) => { const sp = spotOf(), i = sp[a], j = sp[b]; order[i] = b; order[j] = a; sel = null; draw();
+    say(`Swapped: ${nameAt(a, j)} and ${nameAt(b, i)}.`); };
+  const pick = g => { if (sel == null){ sel = g; draw(); say(`Now click the ${downWord} to swap with ${nameAt(g, spotOf()[g])}.`); }
+    else if (sel === g){ sel = null; draw(); say(''); } else swap(sel, g); };
+  side.addEventListener('click', e => { const s = e.target.closest('[data-pick]'); if (s) pick(+s.dataset.pick); });
+  side.addEventListener('mouseover', e => { const z = e.target.closest('.bsrn-z'); side.querySelectorAll('.hot').forEach(x => x.classList.remove('hot')); if (z) z.classList.add('hot');
+    if (z && z.dataset.z != null && sel == null) hl.setAttribute('d', names.map((_, g) => g).filter(g => zoneOf(g) === +z.dataset.z).map(areaD).join('')); });
+  side.addEventListener('mouseleave', () => { side.querySelectorAll('.hot').forEach(x => x.classList.remove('hot')); hl.setAttribute('d', sel == null ? '' : areaD(sel)); });
+  // Pointer: press on an area, drag onto another, let go to swap. A press
+  // without a drag is a click (pick, then pick the other).
+  const toSvg = e => { const m = svg.getScreenCTM(); if (!m) return [0, 0]; const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse()); return [p.x, p.y]; };
+  const gAt = e => { const el = document.elementFromPoint(e.clientX, e.clientY); const t = el && el.closest && el.closest('#bsrnSvg [data-g]'); return t ? +t.dataset.g : null; };
+  let down = null;
+  svg.addEventListener('pointerdown', e => { const t = e.target.closest('[data-g]'); if (!t) return; e.preventDefault();
+    down = {g: +t.dataset.g, x: e.clientX, y: e.clientY, drag: false}; try { svg.setPointerCapture(e.pointerId); } catch(_){} });
+  svg.addEventListener('pointermove', e => {
+    if (!down){ const g = gAt(e); if (sel == null) hl.setAttribute('d', g == null ? '' : areaD(g)); return; }
+    if (!down.drag && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6){ down.drag = true; M.classList.add('dragging'); }
+    if (!down.drag) return;
+    const [x, y] = toSvg(e), over = gAt(e);
+    gh.innerHTML = badge(-1, x, y, numAt(spotOf()[down.g]), '#f59e0b', ' opacity=".9"');
+    hl.setAttribute('d', areaD(down.g) + (over != null && over !== down.g ? areaD(over) : ''));
+  });
+  const finish = e => { if (!down) return; const d = down; down = null; gh.innerHTML = ''; M.classList.remove('dragging');
+    if (d.drag){ const to = gAt(e); if (to != null && to !== d.g) swap(d.g, to); else { hl.setAttribute('d', sel == null ? '' : areaD(sel)); } }
+    else pick(d.g); };
+  svg.addEventListener('pointerup', finish);
+  svg.addEventListener('pointercancel', () => { down = null; gh.innerHTML = ''; M.classList.remove('dragging'); });
+  svg.addEventListener('pointerleave', () => { if (!down && sel == null) hl.setAttribute('d', ''); });
   const close = () => { ov.remove(); document.removeEventListener('keydown', key); };
-  const key = e => { if (e.key === 'Escape') close(); };
+  const key = e => { if (e.key === 'Escape'){ if (sel != null){ sel = null; draw(); say(''); } else close(); } };
   document.addEventListener('keydown', key);
   ov.addEventListener('click', e => { if (e.target === ov) close(); });
   ov.querySelector('#bsrnCancel').onclick = close;
-  ov.querySelector('#bsrnReset').onclick = () => { order = names.map((_, i) => i); draw(); };
+  ov.querySelector('#bsrnReset').onclick = () => { order = names.map((_, i) => i); sel = null; draw(); say('Back to the numbers you started with.'); };
   ov.querySelector('#bsrnOk').onclick = () => { const o = order.slice(); close(); renumberLevel(L, o); };
+  draw();
 }
 window._bsRenumber = openRenumber;
 
@@ -10036,7 +10192,7 @@ function atlasMapHtml(){
   const yearOpts = [['y24','2024'],['y25','2025'],['y26','2026 YTD']].map(([k,l]) => `<option value="${k}" ${S.year===k?'selected':''}>${l}</option>`).join('');
   const addBtn = (tv === 0 ? `<button class="atl-link" id="bsAddRegion">+ Add ${esc(tierLabel)}</button>`
                           : `<button class="atl-link bs-addgrp" data-lvl="${tv}">+ Add ${esc(tierLabel)}</button>`)
-    + (groupCountAt(tv) > 1 ? ` <button class="atl-link" onclick="window._bsRenumber(${tv})" title="Drag the areas into a new order; numbers follow">Renumber…</button>` : '')
+    + (groupCountAt(tv) > 1 ? ` <button class="atl-link" onclick="window._bsRenumber(${tv})" title="Swap numbers on the map; zones shown as dashed outlines">Renumber…</button>` : '')
     + (tv >= 1 ? ` <button class="atl-link" onclick="window._bsZoneBoard(${tv})" title="Drag ${esc(tierName(tv-1).toLowerCase())} between ${esc(tierName(tv).toLowerCase())} with live totals">Group on a board…</button>` : '');
   return `
     <aside class="atl-rail">
