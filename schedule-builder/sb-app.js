@@ -1876,6 +1876,15 @@ function noteField(sess){
 // On a block running on the broadcast clock, introductions and medals are timed
 // by the run-of-show, so the block's own intro minutes and awards switch follow it.
 function sessOnAir(sess){return typeof bcastOn==='function'&&bcastOn(sess)}
+// The gap between warm-up and the first dive is either real introductions or just
+// a buffer (boards closed, athletes and panel get ready). Only introductions get a
+// labelled row on schedules; a buffer keeps the time but says nothing, so nobody
+// reads a qualifier as being introduced. sess.introKind 'intro'|'buffer' is the
+// explicit pick; unset, a block with a final or semifinal is introductions and
+// any other block (qualifier, prelim) is a buffer.
+function sessIntroAuto(sess){return (sess.events||[]).some(e=>e.round==='Final'||e.round==='Semifinal')?'intro':'buffer'}
+function sessIntroKind(sess){return sess.introKind==='intro'||sess.introKind==='buffer'?sess.introKind:sessIntroAuto(sess)}
+function sessIntroLabelled(sess){return sessIntroKind(sess)==='intro'}
 function sessAwardsOn(sess){return sessOnAir(sess)?bcastCeremonyHere(sess):Boolean(sess.awardsEnabled)}
 function renderOnAirAwardsRow(sess){
   const c=bcastCfg(sess);
@@ -4382,6 +4391,12 @@ function renderCombinePickerModal(){
   </div>`;
 }
 
+function renderIntroKindRow(sess){
+  const k=sessIntroKind(sess),auto=sessIntroAuto(sess),manual=sess.introKind==='intro'||sess.introKind==='buffer';
+  const pick=v=>`updSess('${sess.id}','introKind',${v===auto?'null':`'${v}'`})`;
+  const why=auto==='intro'?'this block has a final or semifinal':'no final or semifinal in this block';
+  return`<div class="chiprow" style="margin-top:6px"><span style="font-size:11px;color:var(--tx3);margin-right:4px">On schedules:</span><button class="chip ${k==='intro'?'on':''}" onclick="${pick('intro')}">Introductions</button><button class="chip ${k==='buffer'?'on':''}" onclick="${pick('buffer')}">Buffer, no label</button></div><span class="bc-hint">${k==='buffer'?'The time stays in the schedule, but no row is printed for it.':'Printed as an Introductions row before the first event.'} ${manual?'Set by hand.':`Picked automatically: ${why}.`}</span>`;
+}
 function renderEditComp(sess,t,timed,intro,buf,cat,sessUsed){
   const introChips=[0,5,10,15].map(v=>`<button class="chip ${intro===v?'on':''}" onclick="updSess('${sess.id}','introMinutes',${v})">${v===0?'Off':v+'m'}</button>`).join('');
   const bufChips=[0,5,10,15].map(v=>`<button class="chip ${buf===v?'on-g':''}" onclick="setBuffer('${sess.id}',${v})">${v===0?'None':v+'m'}</button>`).join('');
@@ -4401,7 +4416,7 @@ function renderEditComp(sess,t,timed,intro,buf,cat,sessUsed){
         <input class="fi wu-hotinp" type="number" min="0" step="5" value="${sess.warmupMinutes||55}" onchange="updSess('${sess.id}','warmupMinutes',this.value)"/>
       </div></div>
     </div>
-    ${sessOnAir(sess)?`<div class="fg"><label class="fl">Intro / ceremony before events</label><div class="chiprow"><button class="chip on" disabled>Off</button></div><span class="bc-hint">Introductions for this block are set under Broadcast timing below.</span></div>`:`<div class="fg"><label class="fl">Intro / ceremony before events</label><div class="chiprow">${introChips}<button class="chip" onclick="askPrompt({title:'Intro / parade (min)',message:'Minutes for intro before the first event.',inputType:'number',defaultValue:sess.introMinutes||0,confirmText:'Set',onConfirm:(v)=>{if(v!=='')updSess('${sess.id}','introMinutes',Number(v)||0)}})">Custom</button></div></div>`}
+    ${sessOnAir(sess)?`<div class="fg"><label class="fl">Intro / ceremony before events</label><div class="chiprow"><button class="chip on" disabled>Off</button></div><span class="bc-hint">Introductions for this block are set under Broadcast timing below.</span></div>`:`<div class="fg"><label class="fl">Intro / ceremony before events</label><div class="chiprow">${introChips}<button class="chip" onclick="askPrompt({title:'Intro / parade (min)',message:'Minutes for intro before the first event.',inputType:'number',defaultValue:sess.introMinutes||0,confirmText:'Set',onConfirm:(v)=>{if(v!=='')updSess('${sess.id}','introMinutes',Number(v)||0)}})">Custom</button></div>${intro>0?renderIntroKindRow(sess):''}</div>`}
     <div class="fg"><label class="fl">Buffer after session</label><div class="chiprow">${bufChips}<button class="chip" onclick="askPrompt({title:'Buffer after session (min)',message:'Minutes before the next session starts.',inputType:'number',defaultValue:sess.bufferMinutes||0,confirmText:'Set',onConfirm:(v)=>{if(v!=='')setBuffer('${sess.id}',Number(v)||0)}})">Custom</button></div></div>
     ${renderParallelBox(sess)}
     ${sessOnAir(sess)?renderOnAirAwardsRow(sess):`<div class="fg"><label class="fl">Awards ceremony (+15 min)</label><div class="chiprow"><button class="chip ${sess.awardsEnabled?'on-r':''}" onclick="updSess('${sess.id}','awardsEnabled',${!sess.awardsEnabled})">${sess.awardsEnabled?'On — adds 15 min':'Off'}</button></div></div>`}
@@ -6875,7 +6890,7 @@ function sessCeremonyWindows(sess){
     return out;
   }
   const intro = Number(sess.introMinutes || 0);
-  if (intro > 0 && t.warmupEndMinutes != null && t.eventStartMinutes > t.warmupEndMinutes)
+  if (intro > 0 && sessIntroLabelled(sess) && t.warmupEndMinutes != null && t.eventStartMinutes > t.warmupEndMinutes)
     out.intro = {start: t.warmupEndMinutes, end: t.eventStartMinutes, label: 'Introductions'};
   if (sess.awardsEnabled && t.competitiveEnd != null && t.sessionEndMinutes > t.competitiveEnd)
     out.awards = {start: t.competitiveEnd, end: t.sessionEndMinutes, label: 'Awards ceremony'};
@@ -7077,7 +7092,7 @@ async function exportOpsTimeline(){
         return;
       }
       const intro=sessOnAir(sess)?0:Number(sess.introMinutes||0);
-      if(intro>0)dataRow(['','Intro','Introductions','','','','','',mins(intro),'','',Number(sess.warmupMinutes||0),f12(t.warmupStartMinutes),f12(t.warmupEndMinutes),f12(t.warmupStartMinutes-intro),f12(t.warmupStartMinutes)],bg,{15:cyan,16:cyan});
+      if(intro>0)dataRow(['',sessIntroLabelled(sess)?'Intro':'Buffer',sessIntroLabelled(sess)?'Introductions':'Buffer before events','','','','','',mins(intro),'','',Number(sess.warmupMinutes||0),f12(t.warmupStartMinutes),f12(t.warmupEndMinutes),f12(t.warmupStartMinutes-intro),f12(t.warmupStartMinutes)],bg,{15:cyan,16:cyan});
       (t.events||[]).forEach(ev=>{
         const dur=calcEvDur(ev);const split=ev.manualSplit&&!isPlatform(ev.apparatus);
         const onAir=Boolean(ev._bcast);const spdShown=onAir?bcastEvSpd(ev):Number(ev.secondsPerDive||ev.defaultSpd||0);const minShown=onAir?Number(ev.evMin||0):dur.evMin;
@@ -7156,7 +7171,7 @@ function exportOpsTimelineLegacy(){
         return;
       }
       const intro=sessOnAir(sess)?0:Number(sess.introMinutes||0);
-      if(intro>0)rows+=`<tr style="background:${bg}">${td('')}${td('Intro')}${tdL('Introductions')}${td('')}${td('')}${td('')}${td('')}${td('')}${td(fd1(intro))}${td('')}${td('')}${td(sess.warmupMinutes||0)}${td(f12(t.warmupStartMinutes))}${td(f12(t.warmupEndMinutes))}${td(f12(t.warmupStartMinutes-intro),`background:${C};color:${W}`)}${td(f12(t.warmupStartMinutes),`background:${C};color:${W}`)}</tr>`;
+      if(intro>0)rows+=`<tr style="background:${bg}">${td('')}${td(sessIntroLabelled(sess)?'Intro':'Buffer')}${tdL(sessIntroLabelled(sess)?'Introductions':'Buffer before events')}${td('')}${td('')}${td('')}${td('')}${td('')}${td(fd1(intro))}${td('')}${td('')}${td(sess.warmupMinutes||0)}${td(f12(t.warmupStartMinutes))}${td(f12(t.warmupEndMinutes))}${td(f12(t.warmupStartMinutes-intro),`background:${C};color:${W}`)}${td(f12(t.warmupStartMinutes),`background:${C};color:${W}`)}</tr>`;
       (t.events||[]).forEach(ev=>{const dur=calcEvDur(ev);const split=ev.manualSplit&&!isPlatform(ev.apparatus);const rBg=ev.round==='Final'?'#FEF2F2':ev.round==='Prelim'?'#F0FDF4':'#EEF3FD';rows+=`<tr style="background:${bg}">${td('')}${td(evRound(ev),`background:${rBg};font-weight:700;font-size:10px`)}${tdL(evName(ev)+(split?' (Split)':''))}${td(split?'Split':'')}${tdL(split?splitPanelRot(ev):'')}${td(ev.numberOfDives||ev.defaultDives||0,`background:${G};font-weight:700`)}${td(ev.numberOfDivers||0,`background:${G};font-weight:700`)}${td(ev.secondsPerDive||ev.defaultSpd||0,`background:${G};font-weight:700`)}${td(fd1(dur.evMin))}${td('')}${td('')}${td(sess.warmupMinutes||0,'font-weight:700')}${td(f12(t.warmupStartMinutes),'font-weight:700')}${td(f12(t.warmupEndMinutes),'font-weight:700')}${td(f12(ev.eventStartMinutes),`font-weight:700;background:${C};color:${W}`)}${td(f12(ev.eventEndMinutes),`font-weight:700;background:${C};color:${W}`)}</tr>`});
     });
   });
