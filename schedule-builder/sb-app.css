@@ -2457,3 +2457,13 @@ button.adv-bub.list{cursor:pointer;margin-top:3px;font-family:inherit}
 .adv-trk-h{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px}
 .adv-flag{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:7px;background:#b45309;color:#fff;font-size:10px;font-weight:800}
 .adv-unr{background:#fff7e6;border:1px solid #f0c27a;border-radius:6px;padding:6px 10px;font-size:12px;color:#7a4a00}
+/* Advancement watch list (start list before results) */
+.adv-watch{border:1px solid var(--bd);border-radius:var(--r);padding:10px 12px;margin-bottom:10px;background:var(--surf)}
+.adv-watch .adv-head{margin-bottom:6px}
+.adv-wl{display:grid;grid-template-columns:190px 1fr;gap:10px;padding:6px 0;border-top:1px solid var(--bd)}
+.adv-wl.warn .adv-wt{color:#9a5b00}
+.adv-wt{font-weight:700;font-size:12px;color:var(--navy)}
+.adv-wb{font-size:12px;line-height:1.6}
+.adv-wn{display:inline-flex;align-items:center;gap:4px;margin:0 10px 2px 0;white-space:nowrap}
+.adv-sl-m{color:var(--tx3)}
+@media (max-width:640px){.adv-wl{grid-template-columns:1fr;gap:2px}}

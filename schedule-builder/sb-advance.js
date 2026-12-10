@@ -471,7 +471,13 @@ async function advImport(evId, fileList) {
     const lines = await annPdfSheetLines(f);
     const p = advParseResults(lines);
     const mis = p.title ? advSheetFits(p.titleMeta, ev) : '';
-    if (p.problems.length || mis || !p.rows.length) {
+    const st = !p.rows.length ? advStartFromLines(lines) : null;
+    if (st && !st.err) {
+      const m2 = advSheetFits(st.meta, ev);
+      const fin = st.meta && st.meta.round === 'Final' && !st.qual;
+      if (m2 || fin) UI.advMsg = { bad: true, lines: [`${f.name}: start list not loaded.`, fin ? 'It is a finals start list; the watch list is for qualifiers and prelims.' : m2] };
+      else { advPutStart(evId, f, st); UI.advMsg = { bad: false, lines: [`${f.name}: start list, ${st.rows.length} ${st.rows[0] && st.rows[0].pair ? 'teams' : 'divers'}. Watch list below.`] }; }
+    } else if (p.problems.length || mis || !p.rows.length) {
       UI.advMsg = { bad: true, lines: [`${f.name}: nothing was loaded.`].concat(p.problems.length ? p.problems : mis ? [mis] : ['No divers were read.']) };
     } else {
       advSave(a => advPutRes(a, evId, { file: f.name, meet: p.meet, title: p.title, at: new Date().toISOString(), rows: p.rows, unranked: p.unranked || [] }));
@@ -493,7 +499,18 @@ async function advImportMany(fileList) {
   const log = [];
   for (const f of files) {
     try {
-      const p = advParseResults(await annPdfSheetLines(f));
+      const lines = await annPdfSheetLines(f);
+      const p = advParseResults(lines);
+      if (!p.rows.length && !p.problems.length) {
+        const st = advStartFromLines(lines);
+        if (st.err) { log.push(`${f.name}: not loaded. ${st.err}`); continue; }
+        if (st.meta && st.meta.round === 'Final' && !st.qual) { log.push(`${f.name}: a finals start list; the watch list is for qualifiers and prelims.`); continue; }
+        const ev = advStartTarget(st);
+        if (!ev) { log.push(`${f.name}: start list fits no single ${st.qual ? 'qualifier' : 'prelim'} here. Drop it on its event below.`); continue; }
+        advPutStart(ev.id, f, st);
+        log.push(`${f.name}: start list, ${st.rows.length} on ${evName(ev)}. Watch list below.`);
+        UI.advEv = ev.id; continue;
+      }
       if (p.problems.length || !p.rows.length) { log.push(`${f.name}: not loaded. ${p.problems[0] || 'No divers were read.'}`); continue; }
       const want = /qualifier/i.test(p.meet) ? 'Qualifier' : 'Prelim';
       const hits = advAllEvents().map(x => x.ev).filter(ev => !advSheetFits(p.titleMeta, ev) && ev.round === want);
@@ -511,6 +528,113 @@ async function advImportMany(fileList) {
 function advDropMany(e) { e.preventDefault(); e.stopPropagation(); try { e.currentTarget.classList.remove('ann-dz-over'); } catch (x) { } advDropAny(e.dataTransfer && e.dataTransfer.files); }
 function advDrop(e, evId) { e.preventDefault(); e.stopPropagation(); try { e.currentTarget.classList.remove('ann-dz-over'); } catch (x) { } advImport(evId, e.dataTransfer && e.dataTransfer.files); }
 function advPick(input, evId) { advImport(evId, input.files); input.value = ''; }
+
+// ── WATCH LIST (start list in, results not yet) ───────────────────────
+// The DiveMeets dive order (start list) for a qualifier or prelim, read the
+// same way the announcer reads it: names and clubs only. Before the results
+// come in it shows who on that list needs a decision or a check, so staff
+// see it coming instead of meeting it at the cut.
+function advStartFromLines(lines) {
+  // The title repeats at the top of every page: one event, several sections.
+  const secs = [];
+  annParseSheetSections(lines).filter(s => s.boards.some(b => b.rows.length)).forEach(s => {
+    const id = (s.meta.dmEventId || '') + '|' + s.meta.title;
+    const prev = secs.find(x => (x.meta.dmEventId || '') + '|' + x.meta.title === id);
+    if (prev) prev.boards = prev.boards.concat(s.boards); else secs.push(s);
+  });
+  if (secs.length !== 1) return { err: secs.length ? `${secs.length} events on one sheet; drop one event per file.` : 'No divers were read.' };
+  const o = annSheetToOrder(secs[0]);
+  if (o.problems.length) return { err: o.problems[0] };
+  const text = lines.map(l => String(l.text || l || '')).join(' ');
+  return { meta: secs[0].meta, qual: /qualifier/i.test(text), rows: o.rows.map(r => ({ no: r.no, name: r.name, club: r.club, pair: !!r.pair })) };
+}
+function advPutStart(evId, f, s) {
+  advSave(a => { a.start = a.start || {}; a.start[evId] = { file: f.name, at: new Date().toISOString(), rows: s.rows }; });
+}
+// Where a start list lands when dropped on the big drop zone.
+function advStartTarget(s) {
+  const want = s.qual ? 'Qualifier' : 'Prelim';
+  const hits = advAllEvents().map(x => x.ev).filter(ev => ev.round === want && !advSheetFits(s.meta, ev));
+  return hits.length === 1 ? hits[0] : null;
+}
+function advWatch(evId) {
+  const ev = advFindEvent(evId); const s = (advRead().start || {})[evId];
+  if (!ev || !s) return null;
+  const A = advRead(), R = advRules(ev), reg = A.reg || {};
+  const people = [];
+  s.rows.forEach(r => (r.pair ? r.name.split(/\s+and\s+/) : [r.name]).forEach(n => people.push({ name: n.trim(), club: r.club, key: advKey(n) })));
+  const tower = R.app === '10m' && !R.synchro;
+  people.forEach(p => {
+    p.st = advStatusOf(p.key);
+    p.pre = R.q ? advPrequalified(p.key, R.app) : null;
+    p.age = advAgeOf(p.key); p.ageRec = advAgeRec(p.key);
+    p.jr = tower && advIsJunior(p.key);
+    p.pet = R.q && p.st === 'us' && !p.pre && advPetitionListed(p.key, R.app);
+    p.dm = (reg[p.key] || {}).dm || (A.dmIds || {})[p.key] || '';
+    p.onList = !!(A.list && advListed(p.key).length);
+  });
+  const us = people.filter(p => p.st === 'us'), nonus = people.filter(p => p.st === 'nonus'), dual = people.filter(p => p.st === 'dual');
+  const chasing = R.q ? us.filter(p => !p.pre) : us;
+  return { ev, R, s, people, us, nonus, dual, chasing, tower,
+    pre: people.filter(p => p.pre), jr: people.filter(p => p.jr), pet: people.filter(p => p.pet),
+    noDm: people.filter(p => !p.dm), noAge: people.filter(p => p.age == null) };
+}
+function advWatchHTML(evId) {
+  const W = advWatch(evId); if (!W) return '';
+  const { R, s } = W, e = esc;
+  const nm = (list, f) => list.map(p => `<span class="adv-wn">${e(p.name)}${f ? ' <span class="adv-club">' + e(f(p)) + '</span>' : ''}</span>`).join('');
+  const unit = R.synchro ? 'teams' : 'divers';
+  const nTeams = s.rows.length;
+  // The spots, stated from the meet Format only.
+  let spots;
+  if (R.q) {
+    const n = W.chasing.length;
+    spots = n <= R.n
+      ? `<b>${n} U.S. ${n === 1 ? 'diver' : 'divers'} for ${R.n} spots: every U.S. diver who completes the qualifier goes through.</b>`
+      : `<b>${n} U.S. divers for ${R.n} spots</b>${R.score != null ? `, plus anyone who scores ${R.score} or more` : ''}.`;
+    if (W.pre.length) spots += ` ${W.pre.length} already qualified ${W.pre.length === 1 ? 'is' : 'are'} left out of that count.`;
+  } else {
+    const usTeams = R.synchro ? s.rows.filter(r => (r.pair ? r.name.split(/\s+and\s+/) : [r.name]).every(n => advStatusOf(advKey(n)) === 'us')).length : W.us.length;
+    spots = usTeams <= R.n
+      ? `<b>${usTeams} U.S. ${unit} for ${R.n} final places: every U.S. ${R.synchro ? 'team' : 'diver'} who completes the prelim makes the final.</b>`
+      : `<b>${usTeams} U.S. ${unit} for ${R.n} final places.</b>`;
+    if (R.capNonUS != null && W.nonus.length) spots += ` ${W.nonus.length} non-U.S.: ${W.nonus.length > R.capNonUS ? `at most ${R.capNonUS} can make the final` : `within the cap of ${R.capNonUS}, so placing alone decides`}.`;
+    if (W.dual.length) spots += ` ${W.dual.length} declared dual: added on placing, no cap.`;
+  }
+  const line = (t, body, cls) => `<div class="adv-wl ${cls || ''}"><div class="adv-wt">${t}</div><div class="adv-wb">${body}</div></div>`;
+  const parts = [];
+  parts.push(line('Spots', spots));
+  parts.push(line(`Non-U.S. (${W.nonus.length})`, W.nonus.length ? nm(W.nonus, p => p.club) + `<div class="adv-hint">${R.q ? 'They advance on their own placing and never take a U.S. spot.' : 'Capped in the final per the Format.'}</div>` : '<span class="adv-hint">None on the start list.</span>'));
+  parts.push(line(`Declared dual (${W.dual.length})`, W.dual.length ? nm(W.dual, p => p.club) + '<div class="adv-hint">Never take a U.S. place; added on placing.</div>' : '<span class="adv-hint">None.</span>'));
+  if (R.q) parts.push(line(`Already qualified (${W.pre.length})`, W.pre.length ? nm(W.pre, p => p.pre.sec) + '<div class="adv-hint">May dive; never take a spot.</div>' : '<span class="adv-hint">None on the qualified list.</span>'));
+  if (W.tower) parts.push(line(`Juniors, AQUA ${ADV_JUNIOR_MAX_AGE} or under (${W.jr.length})`, W.jr.length
+    ? nm(W.jr, p => p.age != null ? 'AQUA ' + p.age + (p.ageRec && p.ageRec.src === 'csv' ? '?' : '') : 'Jr HP Squad') + `<div class="adv-hint">${R.q ? 'Tower: they may need the junior DD exception at the next round.' : `Juniors below the ${R.dd != null ? R.dd + ' ' : ''}DD are capped at ${R.capJr} in the final; DD is known once the results are in.`} "?" = age from the DiveMeets CSV, not yet checked against membership.</div>`
+    : '<span class="adv-hint">None found' + (W.noAge.length ? ' among divers with an age loaded' : '') + '.</span>', W.jr.length ? 'warn' : ''));
+  if (R.q) parts.push(line(`U.S. on Approved Petitions (${W.pet.length})`, W.pet.length
+    ? W.pet.map(p => `<span class="adv-wn">${e(p.name)} ${advPrePet(p.key, R.app) ? '<span class="adv-club">pre-meet petition</span>' : `<button class="vol-mini" title="Only if petitioned in before the qualifier: then they don't take a spot" onclick="advSetPrePet(${e(JSON.stringify(p.key))},'${R.app}',true)">Pre-meet petition</button>`}</span>`).join('') + '<div class="adv-hint">Unless marked as a pre-meet petition, they compete for a spot like anyone else.</div>'
+    : '<span class="adv-hint">None.</span>', W.pet.some(p => !advPrePet(p.key, R.app)) ? 'warn' : ''));
+  const gaps = [];
+  if (W.noDm.length) gaps.push(`<div><b>No DiveMeets ID (${W.noDm.length}):</b> ${W.noDm.map(p => e(p.name)).join(', ')}</div>`);
+  if (W.noAge.length) gaps.push(`<div><b>No age (${W.noAge.length}):</b> ${W.noAge.map(p => e(p.name)).join(', ')}</div>`);
+  // A prelim field is the qualified list plus the confirmed qualifier
+  // advancers; anyone else on its start list needs a look.
+  let notOnList = [];
+  if (!R.q && advRead().list) {
+    const okNames = new Set();
+    Object.values(advRead().ok || {}).forEach(o => (o.names || []).forEach(n => okNames.add(advKey(n))));
+    notOnList = W.people.filter(p => !p.onList && !okNames.has(p.key));
+  }
+  if (notOnList.length) gaps.push(`<div><b>Not on the qualified list or a confirmed qualifier list (${notOnList.length}):</b> ${notOnList.map(p => e(p.name)).join(', ')} <span class="adv-hint">(a name spelled differently, or an entry to check)</span></div>`);
+  const fix = W.noDm.length || W.noAge.length ? '<div class="adv-hint">Drop the DiveMeets Event CSV for IDs and ages; an ID can also be typed once results are in.</div>' : '';
+  parts.push(line('Missing', gaps.length ? gaps.join('') + fix : '<span class="adv-hint">Every diver has a DiveMeets ID and an age.</span>', gaps.length ? 'warn' : ''));
+  return `<div class="adv-watch">
+    <div class="adv-head"><div><b>Watch list</b>: ${nTeams} ${unit} on the start list <span class="adv-hint">(${e(s.file)}, ${e(new Date(s.at).toLocaleString())})</span>
+      <div class="adv-hint">Before the results. Statuses come from the lists loaded in setup; nothing here decides who advances.</div></div>
+      <span style="flex:1"></span><button class="chip" onclick="advClearStart('${evId}')">Remove start list</button></div>
+    ${parts.join('')}
+  </div>`;
+}
+function advClearStart(evId) { advSave(a => { if (a.start) delete a.start[evId]; }); }
 
 
 // ── SETUP FILE ────────────────────────────────────────────────────────
@@ -531,7 +655,8 @@ function advBundle() {
   const out = per(A.out);
   const B = { kind: 'usad-advancement-setup', v: 1, meet: (S.meet && S.meet.name) || '', saved: new Date().toISOString(),
     list: A.list || null, status: A.status || {}, intlAt: A.intlAt || null, intlNames: A.intlNames || null,
-    ages: A.ages || {}, agesAt: A.agesAt || null, reg: A.reg || {}, res, out, exh: per(A.exh), acc: per(A.acc), prePet: A.prePet || {}, dmIds: A.dmIds || {}, notice: A.notice || null };
+    ages: A.ages || {}, agesAt: A.agesAt || null, reg: A.reg || {}, res, out, exh: per(A.exh), acc: per(A.acc), prePet: A.prePet || {}, dmIds: A.dmIds || {}, notice: A.notice || null,
+    start: Object.entries(A.start || {}).map(([id, o]) => ({ ev: byId(id), o })).filter(x => x.ev) };
   return B;
 }
 function advSaveBundle() {
@@ -562,6 +687,7 @@ async function advLoadBundle(B, fileName) {
     ['exh', 'acc'].forEach(f => (B[f] || []).forEach(x => { const ev = advEvByDesc(x.ev); if (!ev) return; a[f] = a[f] || {}; a[f][ev.id] = Object.assign({}, x.o, a[f][ev.id] || {}); }));
     a.prePet = Object.assign({}, B.prePet || {}, a.prePet || {});
     a.dmIds = Object.assign({}, B.dmIds || {}, a.dmIds || {});
+    (B.start || []).forEach(x => { const ev = advEvByDesc(x.ev); if (!ev) return; a.start = a.start || {}; if (!a.start[ev.id]) a.start[ev.id] = x.o; });
   });
   if (nRes) lines.push(`Results for ${nRes} event${nRes === 1 ? '' : 's'}.`);
   if (nOut) lines.push(`${nOut} declared not attending.`);
@@ -1119,7 +1245,7 @@ function advEventHTML(evId) {
       <div class="adv-hint">The Event Results printout. One event per file.</div>
       <div class="adv-btns adv-btns-c"><button class="chip" onclick="this.nextElementSibling.click()">Choose file…</button><input type="file" accept="application/pdf,.pdf" style="display:none" onchange="advPick(this,'${evId}')"/></div>
     </div>`;
-  if (!res) return drop;
+  if (!res) return advWatchHTML(evId) + drop.replace('Drop the DiveMeets results PDF for', (advRead().start || {})[evId] ? 'Drop the results PDF for' : 'Drop the results PDF, or the start list, for').replace('The Event Results printout. One event per file.', 'The Event Results printout, or the dive order (start list) for a watch list before results. One event per file.');
   const C = advCompute(evId);
   const ok = (advRead().ok || {})[evId];
   const blockers = advBlockers(C);
@@ -1173,11 +1299,11 @@ function renderAdvModal() {
   if (!UI.advEv || !evs.some(x => x.ev.id === UI.advEv)) UI.advEv = evs[0] ? evs[0].ev.id : null;
   const A = advRead();
   const chip = x => {
-    const has = (A.res || {})[x.ev.id], ok = (A.ok || {})[x.ev.id];
+    const has = (A.res || {})[x.ev.id], ok = (A.ok || {})[x.ev.id], sl = !has && (A.start || {})[x.ev.id];
     const lbl = `${x.ev.style === 'Synchronized' ? 'Synchro ' : ''}${x.ev.gender} ${x.ev.apparatus}`;
     const Cx = has ? advCompute(x.ev.id) : null;
     const flag = Cx && (Cx.D.rows.some(d => d.kind === 'tie') || (has.unranked || []).length);
-    return `<button class="evf-chip ${UI.advEv === x.ev.id ? 'on' : ''} ${ok ? 'adv-done' : has ? 'adv-has' : ''}" onclick="UI.advEv='${x.ev.id}';UI.advMsg=null;render()" title="${esc(evName(x.ev))} \u2192 ${esc(evName(x.next))}${ok ? ' (confirmed)' : has ? ' (results loaded)' : ''}">${esc(lbl)}${ok ? ' ✓' : has ? ' •' : ''}${flag ? ' <span class="adv-flag" title="Tie at the cut, or a DQ/scratch on the sheet">!</span>' : ''}</button>`;
+    return `<button class="evf-chip ${UI.advEv === x.ev.id ? 'on' : ''} ${ok ? 'adv-done' : has ? 'adv-has' : ''}" onclick="UI.advEv='${x.ev.id}';UI.advMsg=null;render()" title="${esc(evName(x.ev))} \u2192 ${esc(evName(x.next))}${ok ? ' (confirmed)' : has ? ' (results loaded)' : ''}">${esc(lbl)}${ok ? ' ✓' : has ? ' •' : sl ? ' <span class="adv-sl-m" title="Start list loaded: watch list">◦</span>' : ''}${flag ? ' <span class="adv-flag" title="Tie at the cut, or a DQ/scratch on the sheet">!</span>' : ''}</button>`;
   };
   const group = (round, label) => { const g = evs.filter(x => x.ev.round === round); return g.length ? `<div class="adv-evrow"><span class="adv-evlbl">${label}</span>${g.map(chip).join('')}</div>` : ''; };
   const ready = !!(A.list && A.intlAt);
@@ -1186,7 +1312,7 @@ function renderAdvModal() {
   const body = !fmt()
     ? `<p class="adv-hint">Add a meet Format first. Advancement uses its numbers (top N, qualifying scores, finalists, extras).</p><button class="btn" onclick="openFormat()">Open Format</button>`
     : !evs.length ? `<p class="adv-hint">No qualifier or prelim on this schedule feeds another round yet.</p>`
-    : `${setup}${msg}<div class="ann-dz adv-dz adv-dzall ${ready ? 'big' : ''}" ondragover="annDragOver(event)" ondragleave="annDragLeave(event)" ondrop="advDropMany(event)"><div class="adv-dzt"><b>${UI.advBusy ? 'Reading…' : 'Drop DiveMeets results PDFs here'}</b><div class="adv-hint">One or many at once; each goes to its event. DiveMeets CSV reports and setup files can be dropped here too.</div></div><div class="adv-dzb"><button class="chip" onclick="this.nextElementSibling.click()">Choose files…</button><input type="file" accept="application/pdf,.pdf,.csv,.json,.html,.htm" multiple style="display:none" onchange="advDropAny(this.files);this.value=''"/></div></div>${advLogHTML()}${advTrackerHTML()}<div class="adv-evs">${group('Qualifier', 'Qualifier \u2192 prelim')}${group('Prelim', 'Prelim \u2192 final')}</div>${advEventHTML(UI.advEv)}`;
+    : `${setup}${msg}<div class="ann-dz adv-dz adv-dzall ${ready ? 'big' : ''}" ondragover="annDragOver(event)" ondragleave="annDragLeave(event)" ondrop="advDropMany(event)"><div class="adv-dzt"><b>${UI.advBusy ? 'Reading…' : 'Drop DiveMeets results PDFs here'}</b><div class="adv-hint">One or many at once; each goes to its event. A start list (dive order) dropped before the results gives that event a watch list. DiveMeets CSV reports and setup files can be dropped here too.</div></div><div class="adv-dzb"><button class="chip" onclick="this.nextElementSibling.click()">Choose files…</button><input type="file" accept="application/pdf,.pdf,.csv,.json,.html,.htm" multiple style="display:none" onchange="advDropAny(this.files);this.value=''"/></div></div>${advLogHTML()}${advTrackerHTML()}<div class="adv-evs">${group('Qualifier', 'Qualifier \u2192 prelim')}${group('Prelim', 'Prelim \u2192 final')}</div>${advEventHTML(UI.advEv)}`;
   return `<div class="modal modal-xl adv-modal" onclick="event.stopPropagation()">
     <div class="modal-hd"><div><span class="modal-title">Advancement</span><div class="adv-hint">Drop the official results; get who advances under the meet's rules, with a reason for every name. A person confirms each list.</div></div>
       <button class="modal-close" aria-label="Close" onclick="UI.modal=null;render()">×</button></div>
