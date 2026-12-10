@@ -2443,3 +2443,7 @@ button.adv-bub.list{cursor:pointer;margin-top:3px;font-family:inherit}
 .adv-evrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .adv-evlbl{font-size:11px;font-weight:700;color:var(--tx3);width:120px;flex-shrink:0}
 .evf-chip.adv-done:not(.on){border-color:var(--green,#1a7f37);color:var(--green,#1a7f37)}
+
+.adv-act{display:flex;gap:4px;align-items:center;justify-content:flex-end;white-space:nowrap}
+.adv-acc{font-size:11px;font-weight:700;color:var(--green,#1a7f37)}
+.vol-mini.adv-yes{border-color:var(--green,#1a7f37);color:var(--green,#1a7f37)}
