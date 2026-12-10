@@ -23,8 +23,13 @@
        status: { [nameKey]: 'nonus' | 'dual' | 'us' },     // citizenship / sport nationality
        intlAt: ISO time the international list was last loaded (null = never)
        res:    { [eventId]: { file, meet, title, at, rows:[{ place, exh, name, club, pair, dd, total }] } },
-       ok:     { [eventId]: { at, names:[...], next } }     // confirmed lists
+       ok:     { [eventId]: { at, names:[...], next } },    // confirmed lists
+       ages:   { [nameKey]: age }, agesAt                   // from the DiveMeets Event CSV
      }
+
+   "Junior" for the 10-meter DD exception is decided by age (Mike, Dec 2026:
+   "if her age allows"), read from the DiveMeets Event CSV report. Without
+   ages it falls back to the Junior High Performance Squad section and says so.
 
    Rules, per the 2026 Winter Nationals documents (Qualifier Criteria;
    Advancement & Event Format):
@@ -168,6 +173,42 @@ function advPrequalified(key, app) {
   const counts = new Set((L.sections || []).filter(s => s.counts).map(s => s.name));
   const hits = advListed(key, app).filter(x => counts.has(x.sec));
   return hits.find(x => !/petition/i.test(x.sec)) || hits[0] || null;
+}
+const ADV_JUNIOR_MAX_AGE = 18;
+// DiveMeets "EventCSV_Report": DM ID#, Diver Last, Diver First, Age, Org #, Team, ...
+function advParseEntryCsv(text) {
+  const out = {};
+  const rows = String(text || '').replace(/^\ufeff/, '').replace(/\r/g, '').split('\n').filter(l => l.trim());
+  if (!rows.length) return out;
+  const head = rows[0].split(',').map(h => h.trim().toLowerCase());
+  const iL = head.indexOf('diver last'), iF = head.indexOf('diver first'), iA = head.indexOf('age');
+  if (iL < 0 || iF < 0 || iA < 0) return null;
+  rows.slice(1).forEach(l => {
+    const c = l.split(',').map(x => x.trim());
+    const age = Number(c[iA]);
+    if (c[iL] && !isNaN(age) && age > 0) out[advKey(c[iL] + ', ' + c[iF])] = age;
+  });
+  return out;
+}
+async function advLoadAges(fileList) {
+  const files = Array.from(fileList || []).filter(f => /\.csv$/i.test(f.name));
+  if (!files.length) { toast('Drop the DiveMeets Event CSV report.'); return; }
+  const ages = {};
+  for (const f of files) {
+    const a = advParseEntryCsv(await f.text());
+    if (!a) { UI.advMsg = { bad: true, lines: [`${f.name}: no Diver Last / Diver First / Age columns. Use the DiveMeets EventCSV report.`] }; render(); return; }
+    Object.assign(ages, a);
+  }
+  advSave(a => { a.ages = Object.assign(a.ages || {}, ages); a.agesAt = new Date().toISOString(); });
+  UI.advMsg = { bad: false, lines: [`Ages read for ${Object.keys(ages).length} divers.`] };
+  render();
+}
+function advAgeOf(key) { const a = advRead().ages || {}; return a[key] == null ? null : a[key]; }
+// Junior for the 10-meter DD exception: by age when ages are loaded.
+function advIsJunior(key) {
+  const age = advAgeOf(key);
+  if (age != null) return age <= ADV_JUNIOR_MAX_AGE;
+  return advIsJuniorSquad(key);
 }
 function advIsJuniorSquad(key) {
   const L = advRead().list; if (!L) return false;
@@ -408,7 +449,8 @@ function advDecide(rows, R, look) {
       else if (lastUSTotal != null && Math.abs(r.total - lastUSTotal) < 1e-6) { d.kind = 'tie'; d.why = `Tied with the last U.S. place at ${r.total.toFixed(2)}`; d.warn = 'Tie at the cut: the rulebook decides'; }
       else if (scoreOK) { d.adv = true; d.kind = 'score'; d.why = `Qualifying score ${r.total.toFixed(2)} (needs ${R.score})`; }
       else { d.kind = 'out'; d.why = R.q && R.score != null ? `Outside the top ${R.n}; below ${R.score}` : `Outside the top ${R.n} U.S.`; }
-      if (d.adv && ddLow && !(R.app === '10m' && jr)) d.warn = R.q ? `List DD ${r.dd.toFixed(1)}; must meet ${R.dd.toFixed(1)} at the championships` : `List DD ${r.dd.toFixed(1)} is below the ${R.dd.toFixed(1)} minimum`;
+      if (d.adv && ddLow && R.app === '10m' && jr) d.warn = `List DD ${r.dd.toFixed(1)}: junior exception, so all dives from 10-meter with no more than two voluntaries, or meet ${R.dd.toFixed(1)}`;
+      else if (d.adv && ddLow) d.warn = R.q ? `List DD ${r.dd.toFixed(1)}; must meet ${R.dd.toFixed(1)} at the championships` : `List DD ${r.dd.toFixed(1)} is below the ${R.dd.toFixed(1)} minimum`;
     } else {
       const within = rank <= R.n;
       const label = st === 'dual' ? 'Dual citizen declared for another country' : st === 'nonus' ? 'Non-U.S.' : 'Junior below the DD on 10-meter';
@@ -433,7 +475,7 @@ function advCompute(evId) {
   const D = advDecide(res.rows, R, {
     status: advRowStatus,
     pre: r => r.pair ? null : advPrequalified(advKey(r.name), R.app),
-    junior: r => !r.pair && advIsJuniorSquad(advKey(r.name)),
+    junior: r => !r.pair && advIsJunior(advKey(r.name)),
   });
   return { ev, res, R, D, next: advNextEvent(ev) };
 }
@@ -519,6 +561,11 @@ function advSetupHTML() {
         : `<div class="adv-btns"><button class="chip" onclick="UI.advIntlPaste='';render()">${A.intlAt ? 'Add more' : 'Paste the list'}…</button>${A.intlAt ? '' : `<button class="chip" onclick="advNoIntl()">There are none</button>`}</div>`}
       <div class="adv-hint">Any diver can also be changed on the results below.</div>
     </div>
+    <div class="adv-step"><div class="adv-sh">3 · Ages (for the junior exception)</div>
+      <div class="adv-sl">${A.agesAt ? `<b>${Object.keys(A.ages || {}).length}</b> divers, loaded ${esc(new Date(A.agesAt).toLocaleString())}` : 'Not loaded: juniors are taken from the Junior HP Squad list'}</div>
+      <label class="chip" style="cursor:pointer">Choose the DiveMeets Event CSV…<input type="file" accept=".csv,text/csv" multiple style="display:none" onchange="advLoadAges(this.files);this.value=''"/></label>
+      <div class="adv-hint">Junior = ${ADV_JUNIOR_MAX_AGE} or under on the entry report.</div>
+    </div>
   </div>`;
 }
 function advEventHTML(evId) {
@@ -540,7 +587,7 @@ function advEventHTML(evId) {
     const key = r.pair ? null : advKey(r.name);
     const sel = key ? `<select class="adv-st" onchange="advSetStatus('${key}',this.value)" ${ok ? 'disabled' : ''}>${Object.entries(ADV_ST_L).map(([k, l]) => `<option value="${k}" ${d.st === k ? 'selected' : ''}>${l}</option>`).join('')}</select>` : esc(ADV_ST_L[d.st]);
     const cls = d.adv ? 'in' : d.kind === 'pre' ? 'pre' : d.kind === 'tie' ? 'tie' : 'outr';
-    return `<tr class="adv-r ${cls}"><td>${r.exh ? 'E' : r.place}</td><td><b>${esc(r.name)}</b><div class="adv-club">${esc(r.club)}</div></td><td>${r.dd.toFixed(1)}</td><td>${r.total.toFixed(2)}</td><td>${sel}${d.jr ? ' <span class="adv-tag">Jr HPS</span>' : ''}</td>
+    return `<tr class="adv-r ${cls}"><td>${r.exh ? 'E' : r.place}</td><td><b>${esc(r.name)}</b><div class="adv-club">${esc(r.club)}</div></td><td>${r.dd.toFixed(1)}</td><td>${r.total.toFixed(2)}</td><td>${sel}${d.jr ? ` <span class="adv-tag">${advAgeOf(advKey(r.name)) != null ? 'Junior ' + advAgeOf(advKey(r.name)) : 'Jr HPS'}</span>` : ''}</td>
       <td><span class="adv-res">${d.adv ? 'Advances' : d.kind === 'pre' ? 'Already in' : d.kind === 'tie' ? 'Tie' : 'Out'}</span> ${esc(d.why)}${d.warn ? `<div class="adv-warn">${esc(d.warn)}</div>` : ''}</td></tr>`;
   }).join('');
   const R = C.R;

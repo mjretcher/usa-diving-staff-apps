@@ -2386,7 +2386,7 @@ html[data-theme="deck"] .vol-box.bad{background:rgba(227,25,55,.12);border-color
 .adv-body{display:flex;flex-direction:column;gap:12px}
 .adv-hint{font-size:11px;color:var(--tx3);margin-top:2px}
 .adv-need{color:var(--red);font-weight:600}
-.adv-setup{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.adv-setup{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
 .adv-step{border:1px solid var(--bd);border-radius:8px;padding:10px 12px;background:var(--surf)}
 .adv-sh{font-size:12px;font-weight:700;color:var(--navy);margin-bottom:4px}
 .adv-sl{font-size:12px;color:var(--tx2);margin-bottom:6px}
