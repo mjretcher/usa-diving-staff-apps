@@ -31,7 +31,8 @@
 
    Qualifier → Prelim. The top N advance, or anyone who meets the Table 1
    score. Athletes already qualified for that event (on the qualified list,
-   in a section marked "counts as already qualified") may dive for extra
+   in a section ticked "counts as already qualified"; every section on the
+   DiveMeets list, Approved Petitions included, is ticked by default) may dive for extra
    competition; they keep their place but are skipped when the N are counted.
    International divers receive a place and advance from a top-N place, but
    do not displace a U.S. diver: the next U.S. diver moves up for each one.
@@ -98,29 +99,34 @@ function advAppOf(ev) {
 function advParseList(text) {
   const lines = String(text || '').replace(/\r/g, '').split('\n');
   const sections = [], athletes = [], problems = [];
-  let sec = '', g = '', cols = null;
-  const secOf = name => { if (!sections.some(s => s.name === name)) sections.push({ name, counts: !/petition/i.test(name) }); return name; };
+  let sec = '', g = '', cols = null, titles = [];
+  const secOf = name => { if (!sections.some(s => s.name === name)) sections.push({ name, counts: true }); return name; };
   for (const raw of lines) {
-    const line = raw.replace(/ /g, ' ');
+    const line = raw.replace(/\u00a0/g, ' ');
     if (!line.trim()) continue;
     const cells = line.split('\t').map(c => c.trim());
     const first = cells[0];
-    // Heading row: Women / Men followed by board names.
+    // Heading row: Women / Men followed by board names. A section title is the
+    // last short line before it that reads like a title (the Non-U.S. section
+    // has a "Divers must:" preamble between its title and its table).
     const sexHead = /^(women|men|girls|boys)$/i.test(first);
     const appCells = cells.slice(1).map(c => (ADV_APP_COLS.find(([re]) => re.test(c)) || [])[1] || null);
     if (sexHead && appCells.some(Boolean)) {
+      const t = titles.filter(x => !/:$/.test(x) && !/^[a-z]\.\s/i.test(x)).pop();
+      if (t) sec = secOf(t);
+      titles = [];
       g = /^(women|girls)$/i.test(first) ? 'Women' : 'Men';
       cols = appCells;
       if (!sec) sec = secOf('Qualified');
       continue;
     }
-    if (sexHead && cells.length === 1) { g = /^(women|girls)$/i.test(first) ? 'Women' : 'Men'; continue; }
     // Athlete row: "Last, First" then one cell per board.
     if (cells.length > 1 && /,/.test(first) && cells.slice(1).every(c => c === '' || /^x$/i.test(c))) {
+      titles = [];
       if (!cols || !g) { problems.push(`"${first}" came before any Women/Men heading row.`); continue; }
       const ev = {};
       cells.slice(1).forEach((c, i) => { if (/^x$/i.test(c) && cols[i]) ev[cols[i]] = true; });
-      athletes.push({ name: advDisplay(first), key: advKey(first), g, sec: sec || secOf('Qualified'), ev });
+      athletes.push({ name: advDisplay(first).replace(/\s*\*+$/, ''), key: advKey(first.replace(/\*/g, '')), g, sec, ev });
       continue;
     }
     // A name with no tab after it means the copy lost the table's cells.
@@ -128,11 +134,9 @@ function advParseList(text) {
       problems.push(`"${first}" lost its columns in the copy. Copy straight from the page in a browser.`);
       continue;
     }
-    // Section title: short, no comma, not page furniture.
-    if (cells.filter(Boolean).length === 1 && first.length <= 60 && !/,/.test(first)
-        && !/^(home|search|enter diver|login|sign in|meet|results|divemeets|↑)/i.test(first)) {
-      sec = secOf(first); g = ''; cols = null;
-    }
+    // Possible section title: short, one cell, not page furniture.
+    if (cells.filter(Boolean).length === 1 && first.length <= 60
+        && !/^(home|search|enter diver|login|sign in|divemeets|\u2191)/i.test(first)) titles.push(first);
   }
   // Drop sections that ended up with nobody in them (page headings, menus).
   const used = new Set(athletes.map(a => a.sec));
@@ -162,7 +166,8 @@ function advListed(key, app) {
 function advPrequalified(key, app) {
   const L = advRead().list; if (!L) return null;
   const counts = new Set((L.sections || []).filter(s => s.counts).map(s => s.name));
-  return advListed(key, app).find(x => counts.has(x.sec)) || null;
+  const hits = advListed(key, app).filter(x => counts.has(x.sec));
+  return hits.find(x => !/petition/i.test(x.sec)) || hits[0] || null;
 }
 function advIsJuniorSquad(key) {
   const L = advRead().list; if (!L) return false;
@@ -179,7 +184,8 @@ function advParseIntl(text) {
     const line = raw.replace(/ /g, ' ').trim();
     if (!line) return;
     let cells = line.split('\t').map(c => c.trim()).filter(Boolean);
-    if (cells.length === 1 && / [-–] /.test(line)) cells = line.split(/ [-–] /).map(c => c.trim());
+    if (cells.length === 1 && /\s*[-–]\s+(dual|declared|non|puerto)/i.test(line)) { const i = line.search(/\s*[-–]\s+(dual|declared|non|puerto)/i); cells = [line.slice(0, i).trim(), line.slice(i).replace(/^\s*[-–]\s*/, '')]; }
+    else if (cells.length === 1 && / [-–] /.test(line)) cells = line.split(/ [-–] /).map(c => c.trim());
     const name = cells[0];
     const rest = cells.slice(1).join(' ');
     if (!/[A-Za-z]{2}/.test(name)) return;
@@ -204,8 +210,17 @@ function advLoadIntl(text) {
   render();
 }
 function advNoIntl() { advSave(a => { a.intlAt = new Date().toISOString(); }); }
-function advSetStatus(key, kind) { advSave(a => { if (kind === 'us') delete a.status[key]; else a.status[key] = kind; }); }
-function advStatusOf(key) { return (advRead().status || {})[key] || 'us'; }
+function advSetStatus(key, kind) { advSave(a => { a.status[key] = kind; }); }
+// An explicit status wins; otherwise a name in the list's "Non-U.S. Citizens"
+// section is non-U.S. Anyone else is U.S. until somebody says otherwise.
+function advStatusOf(key) {
+  const st = (advRead().status || {})[key];
+  if (st) return st;
+  const L = advRead().list;
+  if (L && (L.athletes || []).some(x => x.key === key && ADV_NONUS_SEC.test(x.sec))) return 'nonus';
+  return 'us';
+}
+const ADV_NONUS_SEC = /non\s*-?\s*u\.?\s*s\.?\s*citizen/i;
 
 // ── READING A RESULTS SHEET ───────────────────────────────────────────
 // DiveMeets "Event Results" printout:
@@ -378,7 +393,11 @@ function advDecide(rows, R, look) {
     if (pre) {
       d.kind = 'pre';
       d.why = `Already qualified (${pre.sec}); does not take a spot`;
-      if (r.exh) d.warn = 'Exhibition on the sheet';
+      // Advancers from a qualifier are often added to the list as petitions
+      // afterwards; a list pasted after that would skip the very people who
+      // earned the spots. Make a person look.
+      if (/petition/i.test(pre.sec)) d.warn = 'Listed only under ' + pre.sec + ': if this was added after the qualifier, untick that section';
+      if (r.exh) d.warn = (d.warn ? d.warn + '; ' : '') + 'Exhibition on the sheet';
       continue;
     }
     rank++;
