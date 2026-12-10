@@ -148,9 +148,44 @@ function advParseList(text) {
   const used = new Set(athletes.map(a => a.sec));
   return { sections: sections.filter(s => used.has(s.name)), athletes, problems };
 }
+// A browser copy of the DiveMeets page puts the table on the clipboard twice:
+// as plain text, where an empty cell simply vanishes (so "X" under Platform
+// can't be told from "X" under 1 Meter), and as HTML, where every cell is
+// kept. Read the HTML: each table row becomes one tab-separated line with its
+// empty cells, and text outside tables (section titles) becomes its own line.
+function advHtmlToTsv(html) {
+  const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+  const out = [], seen = new Set();
+  const walk = doc.createTreeWalker(doc.body || doc.documentElement, NodeFilter.SHOW_TEXT);
+  let n;
+  while ((n = walk.nextNode())) {
+    const tr = n.parentElement && n.parentElement.closest('tr');
+    if (tr) {
+      if (seen.has(tr)) continue;
+      seen.add(tr);
+      out.push(Array.from(tr.children).filter(c => /^(td|th)$/i.test(c.tagName)).map(c => c.textContent.replace(/\s+/g, ' ').trim()).join('\t'));
+    } else {
+      const t = n.textContent.replace(/\s+/g, ' ').trim();
+      if (t) out.push(t);
+    }
+  }
+  return out.join('\n');
+}
+function advListPaste(e) {
+  const html = e.clipboardData && e.clipboardData.getData('text/html');
+  if (!html || !/<tr[\s>]/i.test(html)) return; // plain text paste: leave it
+  e.preventDefault();
+  advLoadList(advHtmlToTsv(html));
+}
 function advLoadList(text) {
   const p = advParseList(text);
-  if (!p.athletes.length) { toast('No athletes were read. Select the whole qualification page, copy, and paste it here.', 5000); return; }
+  if (!p.athletes.length) {
+    const lost = /\n\[?X\]?(\(.*\))?\s*\n/.test('\n' + text + '\n');
+    UI.advMsg = { bad: true, lines: [lost
+      ? 'This copy lost the table: each X landed on its own line, so there is no telling which board it belongs to. Paste straight from the DiveMeets page open in Chrome, Safari or Edge, or save that page (Cmd+S / Ctrl+S) and drop the .html file in the drop zone.'
+      : 'No athletes were read. On the DiveMeets qualification page: select all, copy, and paste it here.'] };
+    render(); return;
+  }
   if (p.problems.length) { UI.advMsg = { bad: true, lines: p.problems.slice(0, 8) }; render(); return; }
   advSave(a => {
     const old = (a.list && a.list.sections) || [];
@@ -508,7 +543,9 @@ async function advDropAny(fileList) {
   const pdf = files.filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
   const csv = files.filter(f => /\.csv$/i.test(f.name));
   const json = files.filter(f => /\.json$/i.test(f.name));
-  if (!pdf.length && !csv.length && !json.length) { UI.advMsg = { bad: true, lines: ['Drop DiveMeets results PDFs, DiveMeets CSV reports, or an Advancement setup file.'] }; render(); return; }
+  const html = files.filter(f => /\.html?$/i.test(f.name));
+  for (const f of html) advLoadList(advHtmlToTsv(await f.text()));
+  if (!pdf.length && !csv.length && !json.length && !html.length) { UI.advMsg = { bad: true, lines: ['Drop DiveMeets results PDFs, DiveMeets CSV reports, or an Advancement setup file.'] }; render(); return; }
   for (const f of json) { try { await advLoadBundle(JSON.parse(await f.text()), f.name); } catch (e) { UI.advMsg = { bad: true, lines: [`${f.name}: ${e.message}`] }; render(); } }
   if (csv.length) await advLoadAges(csv);
   if (pdf.length) await advImportMany(pdf);
@@ -881,7 +918,7 @@ function advSetupHTML() {
   return `<div class="adv-setup">
     <div class="adv-step"><div class="adv-sh">1 · Qualified list</div><div class="adv-sl">${listLine}</div>
       ${secs ? `<div class="adv-hint">Ticked sections count as already qualified: those divers may dive the qualifier but never take a spot.</div><div class="adv-secs">${secs}</div>` : ''}
-      ${UI.advPaste != null ? `<textarea class="adv-ta" id="adv-list-ta" placeholder="On the DiveMeets qualification list page: Ctrl+A, Ctrl+C, then paste here."></textarea>
+      ${UI.advPaste != null ? `<textarea class="adv-ta" id="adv-list-ta" onpaste="advListPaste(event)" placeholder="On the DiveMeets qualification list page in your browser: Ctrl+A (Cmd+A), Ctrl+C, then paste here. It is read as soon as you paste. A saved copy of the page (.html) can also be dropped in the drop zone."></textarea>
         <div class="adv-btns"><button class="btn btn-p btn-sm" onclick="advLoadList(document.getElementById('adv-list-ta').value)">Read the list</button><button class="btn btn-sm" onclick="UI.advPaste=null;render()">Cancel</button></div>`
         : `<button class="chip" onclick="UI.advPaste='';render()">${L ? 'Replace' : 'Paste the list'}…</button>`}
     </div>
@@ -952,7 +989,7 @@ function renderAdvModal() {
   const body = !fmt()
     ? `<p class="adv-hint">Add a meet Format first. Advancement uses its numbers (top N, qualifying scores, finalists, extras).</p><button class="btn" onclick="openFormat()">Open Format</button>`
     : !evs.length ? `<p class="adv-hint">No qualifier or prelim on this schedule feeds another round yet.</p>`
-    : `${advSetupHTML()}${msg}<div class="ann-dz adv-dz adv-dzall" ondragover="annDragOver(event)" ondragleave="annDragLeave(event)" ondrop="advDropMany(event)"><b>${UI.advBusy ? 'Reading…' : 'Drop DiveMeets results PDFs, CSV reports or a setup file here'}</b><span class="adv-hint"> any number at once; each goes where it belongs</span> <label class="chip" style="cursor:pointer">Choose files…<input type="file" accept="application/pdf,.pdf,.csv,.json" multiple style="display:none" onchange="advDropAny(this.files);this.value=''"/></label> <button class="chip" title="Everything loaded here in one file, for a colleague or next season. " onclick="advSaveBundle()">Save setup file</button></div><div class="chiprow adv-evs">${evs.map(chip).join('')}</div>${advEventHTML(UI.advEv)}`;
+    : `${advSetupHTML()}${msg}<div class="ann-dz adv-dz adv-dzall" ondragover="annDragOver(event)" ondragleave="annDragLeave(event)" ondrop="advDropMany(event)"><b>${UI.advBusy ? 'Reading…' : 'Drop DiveMeets results PDFs, CSV reports or a setup file here'}</b><span class="adv-hint"> any number at once; each goes where it belongs</span> <label class="chip" style="cursor:pointer">Choose files…<input type="file" accept="application/pdf,.pdf,.csv,.json,.html,.htm" multiple style="display:none" onchange="advDropAny(this.files);this.value=''"/></label> <button class="chip" title="Everything loaded here in one file, for a colleague or next season. " onclick="advSaveBundle()">Save setup file</button></div><div class="chiprow adv-evs">${evs.map(chip).join('')}</div>${advEventHTML(UI.advEv)}`;
   return `<div class="modal modal-xl adv-modal" onclick="event.stopPropagation()">
     <div class="modal-hd"><div><span class="modal-title">Advancement</span><div class="adv-hint">Drop the official results; get who advances under the meet's rules, with a reason for every name. A person confirms each list.</div></div>
       <button class="modal-close" aria-label="Close" onclick="UI.modal=null;render()">×</button></div>
