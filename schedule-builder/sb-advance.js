@@ -156,15 +156,25 @@ function advParseList(text) {
 function advHtmlToTsv(html) {
   const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
   const out = [], seen = new Set();
+  // DiveMeets lays the list out as Bootstrap grid rows (div.row), not a
+  // table, with a hidden "compressed" copy of every cell for phones. A row is
+  // a <tr> or a div.row; its cells are its visible child cells.
+  const hidden = el => /compressedsize/.test(el.className || '') || /display:\s*none/i.test(el.getAttribute('style') || '');
+  const rowOf = el => el && el.closest('tr, div.row');
   const walk = doc.createTreeWalker(doc.body || doc.documentElement, NodeFilter.SHOW_TEXT);
   let n;
   while ((n = walk.nextNode())) {
-    const tr = n.parentElement && n.parentElement.closest('tr');
-    if (tr) {
-      if (seen.has(tr)) continue;
-      seen.add(tr);
-      out.push(Array.from(tr.children).filter(c => /^(td|th)$/i.test(c.tagName)).map(c => c.textContent.replace(/\s+/g, ' ').trim()).join('\t'));
+    const el = n.parentElement;
+    if (el && el.closest('script, style, noscript, .modal')) continue;
+    const row = rowOf(el);
+    if (row) {
+      if (seen.has(row)) continue;
+      seen.add(row);
+      const cells = Array.from(row.children).filter(c => /^(td|th|div)$/i.test(c.tagName) && !hidden(c));
+      const line = cells.map(c => c.textContent.replace(/\s+/g, ' ').trim()).join('\t');
+      if (line.replace(/\t/g, '').trim()) out.push(line);
     } else {
+      if (el && el.closest('[style*="display: none"], [style*="display:none"]')) continue;
       const t = n.textContent.replace(/\s+/g, ' ').trim();
       if (t) out.push(t);
     }
@@ -173,7 +183,7 @@ function advHtmlToTsv(html) {
 }
 function advListPaste(e) {
   const html = e.clipboardData && e.clipboardData.getData('text/html');
-  if (!html || !/<tr[\s>]/i.test(html)) return; // plain text paste: leave it
+  if (!html || !/<tr[\s>]|class="[^"]*\brow\b/i.test(html)) return; // plain text paste: leave it
   e.preventDefault();
   advLoadList(advHtmlToTsv(html));
 }
