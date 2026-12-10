@@ -930,8 +930,7 @@ function advSetupHTML() {
     </div>
     <div class="adv-step"><div class="adv-sh">3 · DiveMeets reports (ages, IDs, coaches)</div>
       <div class="adv-sl">${A.agesAt ? `<b>${Object.keys(A.ages || {}).length}</b> divers, loaded ${esc(new Date(A.agesAt).toLocaleString())}` : 'Not loaded: juniors are taken from the Junior HP Squad list'}</div>
-      <label class="chip" style="cursor:pointer">Choose the CSV reports…<input type="file" accept=".csv,text/csv" multiple style="display:none" onchange="advLoadAges(this.files);this.value=''"/></label>
-      <div class="adv-hint">Event CSV and Diver Coach of Record give DiveMeets IDs, coaches and ages. Email reports are not used. Junior = AQUA age ${ADV_JUNIOR_MAX_AGE} or under (meet year minus birth year, from membership by the CSV's member number).</div>
+      <div class="adv-hint">Drop the Event CSV and Diver Coach of Record reports (or a setup file) in the drop zone below: they give DiveMeets IDs, coaches and ages. Email reports are not used. Junior = AQUA age ${ADV_JUNIOR_MAX_AGE} or under (meet year minus birth year, from membership by the CSV's member number).</div>
     </div>
   </div>`;
 }
@@ -943,7 +942,7 @@ function advEventHTML(evId) {
   const drop = `<div class="ann-dz adv-dz" ondragover="annDragOver(event)" ondragleave="annDragLeave(event)" ondrop="advDrop(event,'${evId}')">
       <div style="font-weight:700;color:var(--navy)">${UI.advBusy ? 'Reading…' : `Drop the DiveMeets results PDF for ${esc(evName(ev))}`}</div>
       <div class="adv-hint">The Event Results printout. One event per file.</div>
-      <label class="chip" style="margin-top:6px;cursor:pointer">Choose file…<input type="file" accept="application/pdf,.pdf" style="display:none" onchange="advPick(this,'${evId}')"/></label>
+      <div class="adv-btns adv-btns-c"><button class="chip" onclick="this.nextElementSibling.click()">Choose file…</button><input type="file" accept="application/pdf,.pdf" style="display:none" onchange="advPick(this,'${evId}')"/></div>
     </div>`;
   if (!res) return drop;
   const C = advCompute(evId);
@@ -989,7 +988,7 @@ function renderAdvModal() {
   const body = !fmt()
     ? `<p class="adv-hint">Add a meet Format first. Advancement uses its numbers (top N, qualifying scores, finalists, extras).</p><button class="btn" onclick="openFormat()">Open Format</button>`
     : !evs.length ? `<p class="adv-hint">No qualifier or prelim on this schedule feeds another round yet.</p>`
-    : `${advSetupHTML()}${msg}<div class="ann-dz adv-dz adv-dzall" ondragover="annDragOver(event)" ondragleave="annDragLeave(event)" ondrop="advDropMany(event)"><b>${UI.advBusy ? 'Reading…' : 'Drop DiveMeets results PDFs, CSV reports or a setup file here'}</b><span class="adv-hint"> any number at once; each goes where it belongs</span> <label class="chip" style="cursor:pointer">Choose files…<input type="file" accept="application/pdf,.pdf,.csv,.json,.html,.htm" multiple style="display:none" onchange="advDropAny(this.files);this.value=''"/></label> <button class="chip" title="Everything loaded here in one file, for a colleague or next season. " onclick="advSaveBundle()">Save setup file</button></div><div class="chiprow adv-evs">${evs.map(chip).join('')}</div>${advEventHTML(UI.advEv)}`;
+    : `${advSetupHTML()}${msg}<div class="ann-dz adv-dz adv-dzall" ondragover="annDragOver(event)" ondragleave="annDragLeave(event)" ondrop="advDropMany(event)"><div class="adv-dzt"><b>${UI.advBusy ? 'Reading…' : 'Drop DiveMeets results PDFs, CSV reports or a setup file here'}</b><div class="adv-hint">Any number at once; each goes where it belongs.</div></div><div class="adv-dzb"><button class="chip" onclick="this.nextElementSibling.click()">Choose files…</button><input type="file" accept="application/pdf,.pdf,.csv,.json,.html,.htm" multiple style="display:none" onchange="advDropAny(this.files);this.value=''"/><button class="chip" title="Everything loaded here in one file, for a colleague or next season." onclick="advSaveBundle()">Save setup file</button></div></div><div class="chiprow adv-evs">${evs.map(chip).join('')}</div>${advEventHTML(UI.advEv)}`;
   return `<div class="modal modal-xl adv-modal" onclick="event.stopPropagation()">
     <div class="modal-hd"><div><span class="modal-title">Advancement</span><div class="adv-hint">Drop the official results; get who advances under the meet's rules, with a reason for every name. A person confirms each list.</div></div>
       <button class="modal-close" aria-label="Close" onclick="UI.modal=null;render()">×</button></div>
