@@ -218,7 +218,7 @@ async function advAquaAges(entries) {
 }
 // Contact details are kept for this browser session only, never saved into
 // the schedule: re-drop the CSVs after a reload.
-let ADV_CONTACT = { coach: {}, diver: {} };
+let ADV_CONTACT = { coach: {}, diver: {}, diverDm: {} };
 function advCsvRows(text) {
   const rows = String(text || '').replace(/^﻿/, '').replace(/\r/g, '').split('\n').filter(l => l.trim()).map(l => l.split(',').map(x => x.trim()));
   return { head: (rows[0] || []).map(h => h.toLowerCase()), rows: rows.slice(1) };
@@ -247,12 +247,12 @@ async function advLoadAges(fileList) {
       if (iM >= 0) rows.forEach(c => { if (c[iM]) { ADV_CONTACT.diver[advKey(c[iL] + ', ' + c[iF])] = c[iM]; nDiverMail++; } });
       msgs.push(`${f.name}: ${rows.length} entries.`);
     } else if (col('last') >= 0 && col('first') >= 0 && col('email') >= 0) {
-      const iL = col('last'), iF = col('first'), iM = col('email');
+      const iL = col('last'), iF = col('first'), iM = col('email'), iD = col('dm id#');
       const isCoach = /coach/i.test(f.name) || (col('start') >= 0 && col('end') >= 0);
       rows.forEach(c => {
         if (!c[iM]) return;
         const k = advKey(c[iL] + ', ' + c[iF]);
-        if (isCoach) { ADV_CONTACT.coach[k] = c[iM]; nCoach++; } else { ADV_CONTACT.diver[k] = c[iM]; nDiverMail++; }
+        if (isCoach) { ADV_CONTACT.coach[k] = c[iM]; nCoach++; } else { ADV_CONTACT.diver[k] = c[iM]; if (iD >= 0 && c[iD]) ADV_CONTACT.diverDm[c[iD]] = c[iM]; nDiverMail++; }
       });
       msgs.push(`${f.name}: ${isCoach ? 'coach' : 'diver'} emails for this session.`);
     } else {
@@ -628,10 +628,35 @@ function advDmEventLabel(ev) {
   const lvl = ev.style === 'Synchronized' ? 'Synchronized' : (/^senior/i.test(ev.level || '') || !ev.level ? 'Senior' : ev.level);
   return `${lvl} ${ev.gender} ${app} - ${ev.round}`;
 }
+// Mike's own wording (Dec 2026): one notice per event listing everyone going
+// through, numbered as DiveMeets placed them. {list} is filled from the sheet.
 const ADV_MAIL_DEFAULT = {
-  subject: 'Invitation: {event} at {meet}',
-  body: 'Hi {first},\n\nCongratulations! Based on the {from} results you have earned a place in the {event} at {meet}.\n\nPlease confirm your entry on DiveMeets as soon as possible. If you will not be attending, reply to this email so the next eligible athlete can be invited.\n\nCoach {coach} is copied.\n\nUSA Diving'
+  subject: 'Qualified: {eventName} at {meet}',
+  body: "The following athletes have been notified by email that they have qualified for the National Championship in the {eventName} event, given that they meet the advancement criteria:\n\n{list}\n\nAny athlete who does not plan to register for the National Championship must notify us as soon as possible. Athletes have been added to the Qualification List and must pay the registration fee for the event (the late fee has been waived)"
 };
+// "Women's Platform", "Men's 3-Meter", "Men's Synchronized 3-Meter".
+function advEventName(ev) {
+  if (!ev) return '';
+  const app = isPlatform(ev.apparatus) ? 'Platform' : ev.apparatus;
+  return `${ev.gender}'s ${ev.style === 'Synchronized' ? 'Synchronized ' : ''}${app}`;
+}
+// The results lines for the notice: every diver on the sheet down to the last
+// one going through (already-qualified divers above that line included, as on
+// Mike's list), minus anyone who declared not attending.
+function advEmailList(C) {
+  let last = -1;
+  C.D.rows.forEach((d, i) => { if (d.adv) last = i; });
+  return C.res.rows.slice(0, last + 1).filter((r, i) => C.D.rows[i].kind !== 'declined').map(r =>
+    `${r.exh ? '•' : (r.tie ? 'T' : '') + r.place} ${r.dd.toFixed(2)} ${(r.names || [r.name]).join(' / ')}${r.club ? ' (' + r.club + ')' : ''} ${r.total.toFixed(2)}${r.exh ? ' E' : ''}`).join('\n');
+}
+function advMailVars(C, h) {
+  return Object.assign({}, h || {}, { meet: (S.meet && S.meet.name) || '', from: evName(C.ev), eventName: advEventName(C.next || C.ev), list: advEmailList(C) });
+}
+function advMailtoAll(evId) {
+  const C = advCompute(evId), M = advMail(), x = advMailVars(C);
+  const all = [...new Set(advHandoff(evId).flatMap(h => [h.diverMail, h.coachMail]).filter(Boolean))];
+  location.href = `mailto:?bcc=${all.map(encodeURIComponent).join(',')}&subject=${encodeURIComponent(advFill(M.subject, x))}&body=${encodeURIComponent(advFill(M.body, x))}`;
+}
 function advMail() { return Object.assign({}, ADV_MAIL_DEFAULT, advRead().mail || {}); }
 function advSetMail(k, v) { advSave(a => { a.mail = Object.assign({}, a.mail || {}, { [k]: v }); }); }
 function advFill(t, x) { return String(t).replace(/\{(\w+)\}/g, (m, k) => x[k] != null ? x[k] : m); }
@@ -644,7 +669,7 @@ function advHandoff(evId) {
     const ck = g.coach ? advKey(g.coach) : '';
     const already = (g.events || []).includes(nextLbl);
     return { name: n, first: g.first || n.split(' ')[0], last: g.last || '', dm: g.dm || '', team: g.team || x.r.club, coach: g.coach || '',
-      coachMail: ADV_CONTACT.coach[ck] || '', diverMail: ADV_CONTACT.diver[k] || '', event: nextLbl, already, repl: !!x.d.repl };
+      coachMail: ADV_CONTACT.coach[ck] || '', diverMail: (g.dm && ADV_CONTACT.diverDm[g.dm]) || ADV_CONTACT.diver[k] || '', event: nextLbl, already, repl: !!x.d.repl };
   }));
 }
 function advCopy(text, what) {
@@ -653,7 +678,7 @@ function advCopy(text, what) {
 function advMailto(evId, i) {
   const h = advHandoff(evId)[i]; if (!h) return;
   const C = advCompute(evId), M = advMail();
-  const x = Object.assign({}, h, { meet: (S.meet && S.meet.name) || '', from: evName(C.ev) });
+  const x = advMailVars(C, h);
   const to = [h.diverMail, h.coachMail].filter(Boolean).join(',');
   location.href = `mailto:${encodeURIComponent(to).replace(/%2C/g, ',')}?subject=${encodeURIComponent(advFill(M.subject, x))}&body=${encodeURIComponent(advFill(M.body, x))}`;
 }
@@ -662,7 +687,7 @@ function advHandoffCsv(evId) {
   const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
   const lines = [['DiveMeets ID', 'Diver', 'Team', 'Event', 'Already entered', 'Replacement', 'Diver email', 'Coach', 'Coach email', 'Subject', 'Body'].join(',')];
   advHandoff(evId).forEach(h => {
-    const x = Object.assign({}, h, { meet: (S.meet && S.meet.name) || '', from: evName(C.ev) });
+    const x = advMailVars(C, h);
     lines.push([h.dm, h.name, h.team, h.event, h.already ? 'Yes' : '', h.repl ? 'Yes' : '', h.diverMail, h.coach, h.coachMail, advFill(M.subject, x), advFill(M.body, x)].map(q).join(','));
   });
   const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
@@ -684,9 +709,9 @@ function advHandoffHTML(evId) {
       <td class="adv-club">${esc([h.diverMail || 'no diver email', h.coachMail || 'no coach email'].join(' · '))}</td>
       <td><button class="chip" onclick="advMailto('${evId}',${i})">Email…</button></td></tr>`).join('')}
     </tbody></table>
-    <div class="adv-btns"><button class="chip" onclick="advCopy(${esc(JSON.stringify(H.map(h => h.dm).filter(Boolean).join('\n')))},'IDs')">Copy all IDs</button><button class="chip" onclick="advHandoffCsv('${evId}')">CSV for mail merge</button></div>
+    <div class="adv-btns"><button class="chip" onclick="advCopy(${esc(JSON.stringify(H.map(h => h.dm).filter(Boolean).join('\n')))},'IDs')">Copy all IDs</button><button class="chip" onclick="advMailtoAll('${evId}')" title="One email, everyone in BCC. Opens in your mail program; nothing is sent until you press Send there.">Email everyone…</button><button class="chip" onclick="advHandoffCsv('${evId}')">CSV for mail merge</button></div>
     <details class="adv-redrop"><summary>Invitation wording</summary>
-      <div class="adv-hint">Fill-ins: {first} {last} {name} {event} {from} {meet} {coach} {dm} {team}</div>
+      <div class="adv-hint">Fill-ins: {list} (the results lines) {eventName} {meet} {from}; in one-diver emails also {first} {last} {name} {event} {coach} {dm} {team}</div>
       <input class="vol-in" style="width:100%;margin:4px 0" value="${esc(M.subject)}" onchange="advSetMail('subject',this.value)"/>
       <textarea class="adv-ta" style="min-height:150px" onchange="advSetMail('body',this.value)">${esc(M.body)}</textarea>
     </details>
