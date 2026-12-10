@@ -2419,3 +2419,9 @@ html[data-theme="deck"] .vol-box.bad{background:rgba(227,25,55,.12);border-color
 .adv-chg{background:#e7f1fb;border-color:#b6d0ee;color:#123d73}
 .adv-dzall{padding:10px;display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap}
 .adv-hand{border:1px solid var(--bd);border-radius:8px;padding:10px 12px;margin-top:10px;background:var(--surf)}
+
+.adv-bub{display:inline-block;font-size:10px;line-height:1.5;padding:0 6px;border-radius:9px;background:rgba(56,189,248,.14);color:var(--cyan,#38bdf8);border:1px solid rgba(56,189,248,.35);cursor:help;white-space:nowrap;font-weight:600;vertical-align:middle}
+.adv-bub.extra{background:rgba(167,139,250,.14);color:#a78bfa;border-color:rgba(167,139,250,.4)}
+.adv-bub.score{background:rgba(52,211,153,.14);color:#34d399;border-color:rgba(52,211,153,.4)}
+.adv-bub.repl{background:rgba(251,191,36,.14);color:#fbbf24;border-color:rgba(251,191,36,.4)}
+button.adv-bub.list{cursor:pointer;margin-top:3px;font-family:inherit}

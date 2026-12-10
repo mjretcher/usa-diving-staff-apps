@@ -706,6 +706,32 @@ function advMailVars(C, h) {
 function advMail() { return Object.assign({}, ADV_MAIL_DEFAULT, advRead().mail || {}); }
 function advSetMail(k, v) { advSave(a => { a.mail = Object.assign({}, a.mail || {}, { [k]: v }); }); }
 function advFill(t, x) { return String(t).replace(/\{(\w+)\}/g, (m, k) => x[k] != null ? x[k] : m); }
+// The short reason shown on a bubble; the full reason (d.why) is its tooltip.
+function advTag(d) {
+  if (d.repl) return 'Replacement';
+  if (d.kind === 'place') return /finalist|team/.test(d.why) ? 'Top U.S.' : 'Top ' + (d.why.match(/of (\d+)/) || [])[1];
+  if (d.kind === 'score') return 'Score';
+  if (d.kind === 'extra') return d.st === 'dual' ? 'Dual citizen' : d.st === 'nonus' ? 'International' : 'Junior DD';
+  return '';
+}
+function advBubble(d) {
+  const t = advTag(d); if (!t) return '';
+  return `<span class="adv-bub ${d.repl ? 'repl' : d.kind}" title="${esc(d.why)}">${esc(t)}</span>`;
+}
+// For the Entries panel: who is arriving in this prelim/final from a confirmed
+// earlier round, and why. A bubble with the count; hover lists every diver
+// with the reason, click opens Advancement.
+function advBubbleHTML(ev) {
+  if (!ev || !S.advance || !S.advance.ok) return '';
+  const lines = [];
+  for (const evId of Object.keys(S.advance.ok)) {
+    const C = advCompute(evId);
+    if (!C || C.next !== ev) continue;
+    C.res.rows.forEach((r, i) => { const d = C.D.rows[i]; if (d.adv) lines.push(`${(r.names || [r.name]).join(' / ')}: ${d.why}`); });
+  }
+  if (!lines.length) return '';
+  return `<button class="adv-bub list" title="${esc(lines.join('\n'))}" onclick="openAdvancement()">${lines.length} confirmed · why?</button>`;
+}
 function advHandoff(evId) {
   const C = advCompute(evId); if (!C) return [];
   const A = advRead(), reg = A.reg || {};
@@ -715,7 +741,7 @@ function advHandoff(evId) {
     const ck = g.coach ? advKey(g.coach) : '';
     const already = (g.events || []).includes(nextLbl);
     return { name: n, first: g.first || n.split(' ')[0], last: g.last || '', dm: g.dm || '', team: g.team || x.r.club, coach: g.coach || '',
-      coachMail: ADV_CONTACT.coach[ck] || '', diverMail: (g.dm && ADV_CONTACT.diverDm[g.dm]) || ADV_CONTACT.diver[k] || '', event: nextLbl, already, repl: !!x.d.repl };
+      coachMail: ADV_CONTACT.coach[ck] || '', diverMail: (g.dm && ADV_CONTACT.diverDm[g.dm]) || ADV_CONTACT.diver[k] || '', event: nextLbl, already, repl: !!x.d.repl, tag: advTag(x.d), why: x.d.why };
   }));
 }
 function advCopy(text, what) {
@@ -750,7 +776,7 @@ function advHandoffHTML(evId) {
     <div class="adv-hint">For each: type the DiveMeets ID, pick <b>${esc(H[0].event)}</b>, confirm. ${missing ? `<span class="adv-need">${missing} without a DiveMeets ID: drop the Event CSV in step 3.</span>` : ''} Emails come from the Registered Coaches CSV (and a diver email report if you have one) and are kept for this session only.</div>
     <table class="adv-tbl"><thead><tr><th>DiveMeets ID</th><th>Diver</th><th>Event</th><th>Coach</th><th>Email to</th><th></th></tr></thead><tbody>
     ${H.map((h, i) => `<tr><td>${h.dm ? `<button class="chip" title="Copy" onclick="advCopy('${esc(h.dm)}','ID')">${esc(h.dm)}</button>` : '<span class="adv-need">none</span>'}</td>
-      <td><b>${esc(h.name)}</b>${h.repl ? ' <span class="adv-tag">replacement</span>' : ''}<div class="adv-club">${esc(h.team)}</div></td>
+      <td><b>${esc(h.name)}</b> ${h.tag ? `<span class="adv-bub ${h.repl ? 'repl' : ''}" title="${esc(h.why)}">${esc(h.tag)}</span>` : ''}<div class="adv-club">${esc(h.team)}</div></td>
       <td>${esc(h.event)}${h.already ? '<div class="adv-hint">already entered</div>' : ''}</td>
       <td>${esc(h.coach)}</td>
       <td class="adv-club">${esc([h.diverMail || 'no diver email', h.coachMail || 'no coach email'].join(' · '))}</td>
@@ -859,7 +885,7 @@ function advEventHTML(evId) {
     const outBtn = canOut ? `<button class="vol-mini" title="${d.kind === 'declined' ? 'Undo: attending after all' : 'Declares not attending: the next eligible diver moves up'}" onclick="advDecline('${evId}',${esc(JSON.stringify(rk))},${d.kind === 'declined' ? 'false' : 'true'})">${d.kind === 'declined' ? 'Undo' : 'Not attending'}</button>` : '';
     const cls = d.adv ? (d.repl ? 'in repl' : 'in') : d.kind === 'pre' ? 'pre' : d.kind === 'tie' ? 'tie' : 'outr';
     return `<tr class="adv-r ${cls}"><td>${r.exh ? 'E' : r.place}</td><td><b>${esc(r.name)}</b><div class="adv-club">${esc(r.club)}</div></td><td>${r.dd.toFixed(1)}</td><td>${r.total.toFixed(2)}</td><td>${sel}${d.jr ? ` <span class="adv-tag">${advAgeOf(advKey(r.name)) != null ? 'AQUA ' + advAgeOf(advKey(r.name)) + (advAgeRec(advKey(r.name)).src === 'csv' ? '?' : '') : 'Jr HPS'}</span>` : ''}</td>
-      <td><span class="adv-res">${d.adv ? (d.repl ? 'Invited' : 'Advances') : d.kind === 'pre' ? 'Already in' : d.kind === 'tie' ? 'Tie' : d.kind === 'declined' ? 'Not attending' : 'Out'}</span> ${esc(d.why)}${d.warn ? `<div class="adv-warn">${esc(d.warn)}</div>` : ''}</td><td>${outBtn}</td></tr>`;
+      <td><span class="adv-res">${d.adv ? (d.repl ? 'Invited' : 'Advances') : d.kind === 'pre' ? 'Already in' : d.kind === 'tie' ? 'Tie' : d.kind === 'declined' ? 'Not attending' : 'Out'}</span> ${advBubble(d)} ${esc(d.why)}${d.warn ? `<div class="adv-warn">${esc(d.warn)}</div>` : ''}</td><td>${outBtn}</td></tr>`;
   }).join('');
   const R = C.R;
   const rule = R.q ? `Top ${R.n}${R.score != null ? ` or a score of ${R.score}` : ''}; prequalified divers skipped; internationals do not displace a U.S. diver.`

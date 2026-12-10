@@ -4517,10 +4517,10 @@ function renderEntriesPanel(timed){
         <td class="feg-cell">${advOk?`<input ${dayLocked(sess.dayId)?'disabled ':''}type="number" min="0" inputmode="numeric" id="feg-${ev.id}-adv" aria-label="Divers advancing from ${esc(evName(ev))}" class="feg-inp adv ${advSet?'on':''}${advCap!=null?' capped':''}" value="${advSet?advVal:''}" placeholder="—" tabindex="${tabIndex++}"
           title="${advCap!=null?`Only ${advCap} entered in the qualifier, so ${advCap} is being used instead of ${advVal}. This lifts on its own if more enter.`:'Divers arriving from an earlier event at this meet'}"
           oninput="setEntry('${sess.id}','${ev.id}','advanceIn',this.value)"
-          onkeydown="entryKey(event,this)"/>${advCap!=null?`<div class="feg-cap" title="The qualifier has only ${advCap} entered, so at most ${advCap} can advance">using ${advCap}</div>`:''}`:'<span style="color:var(--tx3);font-size:10px">N/A</span>'}</td>
+          onkeydown="entryKey(event,this)"/>${advCap!=null?`<div class="feg-cap" title="The qualifier has only ${advCap} entered, so at most ${advCap} can advance">using ${advCap}</div>`:''}`+(typeof advBubbleHTML==='function'?advBubbleHTML(ev):''):'<span style="color:var(--tx3);font-size:10px">N/A</span>'}</td>
         <td class="feg-cell"><input ${dayLocked(sess.dayId)?'disabled ':''}type="number" min="0" inputmode="numeric" id="feg-${ev.id}-final" aria-label="Divers in the final for ${esc(evName(ev))}" class="feg-inp final ${finlSet?'on':''}" value="${finlSet?finl:''}" placeholder="${projSet?proj:'—'}" tabindex="${tabIndex++}"
           oninput="setEntry('${sess.id}','${ev.id}','finalDivers',this.value)"
-          onkeydown="entryKey(event,this)"/></td>
+          onkeydown="entryKey(event,this)"/>${ev.round==='Final'&&typeof advBubbleHTML==='function'?advBubbleHTML(ev):''}</td>
         <td class="feg-total"><span class="feg-total-num ${advSet?'plus':''}" id="feg-${ev.id}-total">${effective||'—'}</span><div class="feg-total-math">${advSet?`${entryBase(ev)??0} + ${advanceInValue(ev)}`:''}</div></td>
         <td class="feg-using">${finlSet?'<span class="feg-tag final">Final</span>':projSet?'<span class="feg-tag proj">Proj</span>':''}</td>
         <td class="feg-dives">${ev.numberOfDives||ev.defaultDives||0}<span class="feg-dives-lbl">dives</span></td>
