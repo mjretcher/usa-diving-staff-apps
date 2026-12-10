@@ -24,11 +24,12 @@
        intlAt: ISO time the international list was last loaded (null = never)
        res:    { [eventId]: { file, meet, title, at, rows:[{ place, exh, name, club, pair, dd, total }] } },
        ok:     { [eventId]: { at, names:[...], next } },    // confirmed lists
-       ages:   { [nameKey]: age }, agesAt                   // from the DiveMeets Event CSV
+       ages:   { [nameKey]: age }, agesAt,                  // from the DiveMeets Event CSV
+       out:    { [eventId]: { [rowKey]: { at, note } } }    // declared not attending
      }
 
-   "Junior" for the 10-meter DD exception is decided by age (Mike, Dec 2026:
-   "if her age allows"), read from the DiveMeets Event CSV report. Without
+   "Junior" for the 10-meter DD exception is decided by AQUA age (Mike, Dec 2026),
+   looked up in membership by the member number on the DiveMeets Event CSV. Without
    ages it falls back to the Junior High Performance Squad section and says so.
 
    Rules, per the 2026 Winter Nationals documents (Qualifier Criteria;
@@ -181,12 +182,37 @@ function advParseEntryCsv(text) {
   const rows = String(text || '').replace(/^\ufeff/, '').replace(/\r/g, '').split('\n').filter(l => l.trim());
   if (!rows.length) return out;
   const head = rows[0].split(',').map(h => h.trim().toLowerCase());
-  const iL = head.indexOf('diver last'), iF = head.indexOf('diver first'), iA = head.indexOf('age');
+  const iL = head.indexOf('diver last'), iF = head.indexOf('diver first'), iA = head.indexOf('age'), iO = head.indexOf('org #');
   if (iL < 0 || iF < 0 || iA < 0) return null;
   rows.slice(1).forEach(l => {
     const c = l.split(',').map(x => x.trim());
     const age = Number(c[iA]);
-    if (c[iL] && !isNaN(age) && age > 0) out[advKey(c[iL] + ', ' + c[iF])] = age;
+    if (c[iL] && !isNaN(age) && age > 0) out[advKey(c[iL] + ', ' + c[iF])] = { age, member: iO >= 0 ? c[iO] : '' };
+  });
+  return out;
+}
+function advMeetYear() {
+  const d = ((S.meet && S.meet.days) || []).map(x => x.date).filter(Boolean).sort()[0];
+  const y = d ? Number(String(d).slice(0, 4)) : NaN;
+  return isNaN(y) ? new Date().getFullYear() : y;
+}
+// AQUA age = meet year minus birth year (birth month ignored), from the
+// membership table by USA Diving member number (the CSV's "Org #"). The CSV's
+// own Age is today's age, which can be a year short of the AQUA age, so it is
+// used only for divers the membership table cannot answer, and marked.
+async function advAquaAges(entries) {
+  const ids = [...new Set(Object.values(entries).map(e => e.member).filter(x => /^\d+$/.test(x)))];
+  const birth = {};
+  if (ids.length && typeof nq === 'function') {
+    try {
+      const r = await nq(`SELECT member_id::text, max(extract(year from birth_date))::int FROM membership.members WHERE member_id::text = ANY(string_to_array($1, ',')) AND birth_date IS NOT NULL GROUP BY 1`, [ids.join(',')]);
+      (r.rows || []).forEach(row => { birth[String(row[0])] = Number(row[1]); });
+    } catch (e) { /* fall back to the CSV ages below */ }
+  }
+  const y = advMeetYear(), out = {};
+  Object.entries(entries).forEach(([k, e]) => {
+    const by = birth[e.member];
+    out[k] = by ? { age: y - by, src: 'aqua' } : { age: e.age, src: 'csv' };
   });
   return out;
 }
@@ -199,11 +225,14 @@ async function advLoadAges(fileList) {
     if (!a) { UI.advMsg = { bad: true, lines: [`${f.name}: no Diver Last / Diver First / Age columns. Use the DiveMeets EventCSV report.`] }; render(); return; }
     Object.assign(ages, a);
   }
-  advSave(a => { a.ages = Object.assign(a.ages || {}, ages); a.agesAt = new Date().toISOString(); });
-  UI.advMsg = { bad: false, lines: [`Ages read for ${Object.keys(ages).length} divers.`] };
+  const aq = await advAquaAges(ages);
+  const nAq = Object.values(aq).filter(x => x.src === 'aqua').length;
+  advSave(a => { a.ages = Object.assign(a.ages || {}, aq); a.agesAt = new Date().toISOString(); });
+  UI.advMsg = { bad: nAq < Object.keys(aq).length, lines: [`AQUA age from membership for ${nAq} of ${Object.keys(aq).length} divers.` + (nAq < Object.keys(aq).length ? ' The rest use the age on the entry report, which can be a year short; they are marked.' : '')] };
   render();
 }
-function advAgeOf(key) { const a = advRead().ages || {}; return a[key] == null ? null : a[key]; }
+function advAgeRec(key) { const a = (advRead().ages || {})[key]; return a == null ? null : (typeof a === 'number' ? { age: a, src: 'csv' } : a); }
+function advAgeOf(key) { const a = advAgeRec(key); return a ? a.age : null; }
 // Junior for the 10-meter DD exception: by age when ages are loaded.
 function advIsJunior(key) {
   const age = advAgeOf(key);
@@ -431,6 +460,9 @@ function advDecide(rows, R, look) {
     const ddLow = R.dd != null && r.dd < R.dd - 1e-9;
     const d = { st, pre: !!pre, jr, adv: false, why: '', warn: '', kind: '' };
     out[i] = d;
+    // Declared not attending: off the list and not counted, so the next
+    // eligible diver moves up (as the Junior Results Audit does).
+    if (look.declined && look.declined(r)) { d.kind = 'declined'; d.why = 'Declared not attending'; continue; }
     if (pre) {
       d.kind = 'pre';
       d.why = `Already qualified (${pre.sec}); does not take a spot`;
@@ -472,11 +504,19 @@ function advCompute(evId) {
   const ev = advFindEvent(evId); if (!ev) return null;
   const res = (advRead().res || {})[evId]; if (!res) return null;
   const R = advRules(ev);
-  const D = advDecide(res.rows, R, {
+  const look = {
     status: advRowStatus,
     pre: r => r.pair ? null : advPrequalified(advKey(r.name), R.app),
     junior: r => !r.pair && advIsJunior(advKey(r.name)),
-  });
+  };
+  const outs = ((advRead().out || {})[evId]) || {};
+  const D = advDecide(res.rows, R, Object.assign({ declined: r => !!outs[advRowKey(r)] }, look));
+  // Who is in only because someone ahead declined: compare with no declines.
+  if (Object.keys(outs).length) {
+    const base = advDecide(res.rows, R, look);
+    const gone = res.rows.filter((r, i) => base.rows[i].adv && D.rows[i].kind === 'declined').map(r => r.name);
+    D.rows.forEach((d, i) => { if (d.adv && !base.rows[i].adv) { d.repl = true; d.why += ` \u2014 replacement${gone.length ? ' (' + gone.join(', ') + ' declined)' : ''}`; } });
+  }
   return { ev, res, R, D, next: advNextEvent(ev) };
 }
 
@@ -500,6 +540,21 @@ function advConfirm(evId) {
   if (C.D.warns) askConfirm({ title: 'Confirm with warnings?', message: `${C.D.warns} row${C.D.warns === 1 ? ' has' : 's have'} a warning. Confirm only once each has been checked.`, confirmText: 'Confirm', onConfirm: go });
   else go();
 }
+function advRowKey(r) { return (r.names || [r.name]).map(advKey).join('+'); }
+function advDecline(evId, rowKey, on) {
+  advSave(a => {
+    if (!a.out) a.out = {};
+    if (!a.out[evId]) a.out[evId] = {};
+    if (on) a.out[evId][rowKey] = { at: new Date().toISOString() };
+    else delete a.out[evId][rowKey];
+  });
+}
+// After a list is confirmed, declines change who goes. What to send out now.
+function advChanges(evId, C) {
+  const ok = (advRead().ok || {})[evId]; if (!ok) return null;
+  const now = C.res.rows.filter((r, i) => C.D.rows[i].adv).map(r => r.name);
+  return { invite: now.filter(n => !ok.names.includes(n)), withdrawn: ok.names.filter(n => !now.includes(n)) };
+}
 function advUnconfirm(evId) { advSave(a => { delete a.ok[evId]; }); }
 function advClearResults(evId) {
   askConfirm({ title: 'Remove these results?', message: 'The sheet and any confirmation for this event are removed. You can undo with Cmd+Z.', confirmText: 'Remove', danger: true,
@@ -509,7 +564,7 @@ function advCsv(evId) {
   const C = advCompute(evId); if (!C) return;
   const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
   const lines = [['Event', 'Place', 'Diver', 'Club', 'DD', 'Total', 'Status', 'Advances', 'Reason', 'Check'].join(',')];
-  C.res.rows.forEach((r, i) => { const d = C.D.rows[i]; lines.push([evName(C.ev), r.exh ? 'E' : r.place, r.name, r.club, r.dd.toFixed(2), r.total.toFixed(2), ADV_ST_L[d.st], d.adv ? 'Yes' : d.kind === 'pre' ? 'Already qualified' : d.kind === 'tie' ? 'Tie' : 'No', d.why, d.warn].map(q).join(',')); });
+  C.res.rows.forEach((r, i) => { const d = C.D.rows[i]; lines.push([evName(C.ev), r.exh ? 'E' : r.place, r.name, r.club, r.dd.toFixed(2), r.total.toFixed(2), ADV_ST_L[d.st], d.adv ? (d.repl ? 'Yes (replacement)' : 'Yes') : d.kind === 'pre' ? 'Already qualified' : d.kind === 'tie' ? 'Tie' : d.kind === 'declined' ? 'Not attending' : 'No', d.why, d.warn].map(q).join(',')); });
   const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
   a.download = `advancement-${String(evName(C.ev)).replace(/[^A-Za-z0-9]+/g, '-').toLowerCase()}.csv`; a.click();
@@ -564,7 +619,7 @@ function advSetupHTML() {
     <div class="adv-step"><div class="adv-sh">3 · Ages (for the junior exception)</div>
       <div class="adv-sl">${A.agesAt ? `<b>${Object.keys(A.ages || {}).length}</b> divers, loaded ${esc(new Date(A.agesAt).toLocaleString())}` : 'Not loaded: juniors are taken from the Junior HP Squad list'}</div>
       <label class="chip" style="cursor:pointer">Choose the DiveMeets Event CSV…<input type="file" accept=".csv,text/csv" multiple style="display:none" onchange="advLoadAges(this.files);this.value=''"/></label>
-      <div class="adv-hint">Junior = ${ADV_JUNIOR_MAX_AGE} or under on the entry report.</div>
+      <div class="adv-hint">Junior = AQUA age ${ADV_JUNIOR_MAX_AGE} or under (meet year minus birth year, from membership by the CSV's member number).</div>
     </div>
   </div>`;
 }
@@ -586,9 +641,12 @@ function advEventHTML(evId) {
     const d = C.D.rows[i];
     const key = r.pair ? null : advKey(r.name);
     const sel = key ? `<select class="adv-st" onchange="advSetStatus('${key}',this.value)" ${ok ? 'disabled' : ''}>${Object.entries(ADV_ST_L).map(([k, l]) => `<option value="${k}" ${d.st === k ? 'selected' : ''}>${l}</option>`).join('')}</select>` : esc(ADV_ST_L[d.st]);
-    const cls = d.adv ? 'in' : d.kind === 'pre' ? 'pre' : d.kind === 'tie' ? 'tie' : 'outr';
-    return `<tr class="adv-r ${cls}"><td>${r.exh ? 'E' : r.place}</td><td><b>${esc(r.name)}</b><div class="adv-club">${esc(r.club)}</div></td><td>${r.dd.toFixed(1)}</td><td>${r.total.toFixed(2)}</td><td>${sel}${d.jr ? ` <span class="adv-tag">${advAgeOf(advKey(r.name)) != null ? 'Junior ' + advAgeOf(advKey(r.name)) : 'Jr HPS'}</span>` : ''}</td>
-      <td><span class="adv-res">${d.adv ? 'Advances' : d.kind === 'pre' ? 'Already in' : d.kind === 'tie' ? 'Tie' : 'Out'}</span> ${esc(d.why)}${d.warn ? `<div class="adv-warn">${esc(d.warn)}</div>` : ''}</td></tr>`;
+    const rk = advRowKey(r);
+    const canOut = d.adv || d.kind === 'declined' || d.kind === 'tie';
+    const outBtn = canOut ? `<button class="vol-mini" title="${d.kind === 'declined' ? 'Undo: attending after all' : 'Declares not attending: the next eligible diver moves up'}" onclick="advDecline('${evId}',${esc(JSON.stringify(rk))},${d.kind === 'declined' ? 'false' : 'true'})">${d.kind === 'declined' ? 'Undo' : 'Not attending'}</button>` : '';
+    const cls = d.adv ? (d.repl ? 'in repl' : 'in') : d.kind === 'pre' ? 'pre' : d.kind === 'tie' ? 'tie' : 'outr';
+    return `<tr class="adv-r ${cls}"><td>${r.exh ? 'E' : r.place}</td><td><b>${esc(r.name)}</b><div class="adv-club">${esc(r.club)}</div></td><td>${r.dd.toFixed(1)}</td><td>${r.total.toFixed(2)}</td><td>${sel}${d.jr ? ` <span class="adv-tag">${advAgeOf(advKey(r.name)) != null ? 'AQUA ' + advAgeOf(advKey(r.name)) + (advAgeRec(advKey(r.name)).src === 'csv' ? '?' : '') : 'Jr HPS'}</span>` : ''}</td>
+      <td><span class="adv-res">${d.adv ? (d.repl ? 'Invited' : 'Advances') : d.kind === 'pre' ? 'Already in' : d.kind === 'tie' ? 'Tie' : d.kind === 'declined' ? 'Not attending' : 'Out'}</span> ${esc(d.why)}${d.warn ? `<div class="adv-warn">${esc(d.warn)}</div>` : ''}</td><td>${outBtn}</td></tr>`;
   }).join('');
   const R = C.R;
   const rule = R.q ? `Top ${R.n}${R.score != null ? ` or a score of ${R.score}` : ''}; prequalified divers skipped; internationals do not displace a U.S. diver.`
@@ -602,8 +660,9 @@ function advEventHTML(evId) {
       ${ok ? `<span class="adv-ok">Confirmed ${esc(new Date(ok.at).toLocaleString())}</span><button class="chip" onclick="advUnconfirm('${evId}')">Reopen</button>`
         : `<button class="btn btn-p btn-sm" ${blockers.length ? 'disabled' : ''} onclick="advConfirm('${evId}')">Confirm list</button>`}
     </div>
+    ${(() => { const ch = advChanges(evId, C); return ch && (ch.invite.length || ch.withdrawn.length) ? `<div class="adv-block adv-chg"><b>Changed since confirmed.</b>${ch.withdrawn.length ? ` Not going: ${esc(ch.withdrawn.join(', '))}.` : ''}${ch.invite.length ? ` <b>Invite: ${esc(ch.invite.join(', '))}.</b>` : ''} <button class="chip" onclick="advConfirm('${evId}')">Confirm the new list</button></div>` : ''; })()}
     ${blockers.length && !ok ? `<div class="adv-block">${blockers.map(b => `<div>${esc(b)}</div>`).join('')}</div>` : ''}
-    <table class="adv-tbl"><thead><tr><th>Place</th><th>Diver</th><th>DD</th><th>Total</th><th>Status</th><th>Result</th></tr></thead><tbody>${rows}</tbody></table>
+    <table class="adv-tbl"><thead><tr><th>Place</th><th>Diver</th><th>DD</th><th>Total</th><th>Status</th><th>Result</th><th></th></tr></thead><tbody>${rows}</tbody></table>
     ${ok ? '' : `<details class="adv-redrop"><summary>Drop a newer sheet</summary>${drop}</details>`}`;
 }
 function renderAdvModal() {
