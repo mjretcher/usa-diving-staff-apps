@@ -628,12 +628,19 @@ function advDmEventLabel(ev) {
   const lvl = ev.style === 'Synchronized' ? 'Synchronized' : (/^senior/i.test(ev.level || '') || !ev.level ? 'Senior' : ev.level);
   return `${lvl} ${ev.gender} ${app} - ${ev.round}`;
 }
-// Mike's own wording (Dec 2026): one notice per event listing everyone going
-// through, numbered as DiveMeets placed them. {list} is filled from the sheet.
+// The post for the coaches' group chat (Mike's WhatsApp wording, Dec 2026):
+// one per event, listing everyone going through, numbered as DiveMeets placed them.
+const ADV_NOTICE_DEFAULT = "The following athletes have been notified by email that they have qualified for the National Championship in the {eventName} event, given that they meet the advancement criteria:\n\n{list}\n\nAny athlete who does not plan to register for the National Championship must notify us as soon as possible. Athletes have been added to the Qualification List and must pay the registration fee for the event (the late fee has been waived)";
+// Placeholder until staff send the real invitation email.
 const ADV_MAIL_DEFAULT = {
-  subject: 'Qualified: {eventName} at {meet}',
-  body: "The following athletes have been notified by email that they have qualified for the National Championship in the {eventName} event, given that they meet the advancement criteria:\n\n{list}\n\nAny athlete who does not plan to register for the National Championship must notify us as soon as possible. Athletes have been added to the Qualification List and must pay the registration fee for the event (the late fee has been waived)"
+  subject: 'Invitation: {event} at {meet}',
+  body: 'Hi {first},\n\nCongratulations! Based on the {from} results you have earned a place in the {event} at {meet}.\n\nPlease confirm your entry on DiveMeets as soon as possible. If you will not be attending, reply to this email so the next eligible athlete can be invited.\n\nCoach {coach} is copied.\n\nUSA Diving'
 };
+function advNotice(evId) {
+  const C = advCompute(evId); if (!C) return '';
+  return advFill(advRead().notice || ADV_NOTICE_DEFAULT, advMailVars(C));
+}
+function advSetNotice(v) { advSave(a => { a.notice = v; }); }
 // "Women's Platform", "Men's 3-Meter", "Men's Synchronized 3-Meter".
 function advEventName(ev) {
   if (!ev) return '';
@@ -651,11 +658,6 @@ function advEmailList(C) {
 }
 function advMailVars(C, h) {
   return Object.assign({}, h || {}, { meet: (S.meet && S.meet.name) || '', from: evName(C.ev), eventName: advEventName(C.next || C.ev), list: advEmailList(C) });
-}
-function advMailtoAll(evId) {
-  const C = advCompute(evId), M = advMail(), x = advMailVars(C);
-  const all = [...new Set(advHandoff(evId).flatMap(h => [h.diverMail, h.coachMail]).filter(Boolean))];
-  location.href = `mailto:?bcc=${all.map(encodeURIComponent).join(',')}&subject=${encodeURIComponent(advFill(M.subject, x))}&body=${encodeURIComponent(advFill(M.body, x))}`;
 }
 function advMail() { return Object.assign({}, ADV_MAIL_DEFAULT, advRead().mail || {}); }
 function advSetMail(k, v) { advSave(a => { a.mail = Object.assign({}, a.mail || {}, { [k]: v }); }); }
@@ -709,11 +711,15 @@ function advHandoffHTML(evId) {
       <td class="adv-club">${esc([h.diverMail || 'no diver email', h.coachMail || 'no coach email'].join(' · '))}</td>
       <td><button class="chip" onclick="advMailto('${evId}',${i})">Email…</button></td></tr>`).join('')}
     </tbody></table>
-    <div class="adv-btns"><button class="chip" onclick="advCopy(${esc(JSON.stringify(H.map(h => h.dm).filter(Boolean).join('\n')))},'IDs')">Copy all IDs</button><button class="chip" onclick="advMailtoAll('${evId}')" title="One email, everyone in BCC. Opens in your mail program; nothing is sent until you press Send there.">Email everyone…</button><button class="chip" onclick="advHandoffCsv('${evId}')">CSV for mail merge</button></div>
-    <details class="adv-redrop"><summary>Invitation wording</summary>
-      <div class="adv-hint">Fill-ins: {list} (the results lines) {eventName} {meet} {from}; in one-diver emails also {first} {last} {name} {event} {coach} {dm} {team}</div>
+    <div class="adv-btns"><button class="chip" onclick="advCopy(${esc(JSON.stringify(H.map(h => h.dm).filter(Boolean).join('\n')))},'IDs')">Copy all IDs</button><button class="chip" onclick="advCopy(advNotice('${evId}'),'Group-chat post')" title="The coaches' group-chat post with the results lines filled in">Copy group-chat post</button><button class="chip" onclick="advHandoffCsv('${evId}')">CSV for mail merge</button></div>
+    <details class="adv-redrop"><summary>Invitation email wording</summary>
+      <div class="adv-hint">Email fill-ins: {first} {last} {name} {event} {from} {meet} {coach} {dm} {team} {eventName} {list}. The email wording is a placeholder until staff send the real one.</div>
       <input class="vol-in" style="width:100%;margin:4px 0" value="${esc(M.subject)}" onchange="advSetMail('subject',this.value)"/>
       <textarea class="adv-ta" style="min-height:150px" onchange="advSetMail('body',this.value)">${esc(M.body)}</textarea>
+    </details>
+    <details class="adv-redrop"><summary>Group-chat post wording</summary>
+      <div class="adv-hint">{list} fills in the results lines down to the last diver going through; {eventName} {meet} {from}</div>
+      <textarea class="adv-ta" style="min-height:150px" onchange="advSetNotice(this.value)">${esc(advRead().notice || ADV_NOTICE_DEFAULT)}</textarea>
     </details>
   </div>`;
 }
