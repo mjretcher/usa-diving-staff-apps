@@ -401,6 +401,7 @@ const ADV_NONUS_SEC = /non\s*-?\s*u\.?\s*s\.?\s*citizen/i;
 // taken from the event this sheet is dropped on, never from the title.
 const ADV_ROW = /^(T?\d{1,3}|-|–)\s+(\S.*?)\s+(\d{1,2}\.\d{1,2})\s+(\d{1,4}\.\d{1,2})(?:\s+([A-Z]{1,3}))?$/;
 function advParseResults(lines) {
+  const unranked = [];
   let meet = '', title = '', titleMeta = null;
   const rows = [], problems = [];
   let inTable = false;
@@ -419,6 +420,8 @@ function advParseResults(lines) {
     if (!inTable) continue;
     if (/^(www\.|Page\b|Meet Sponsored|USA DIVING$)/i.test(t)) continue;
     const m = t.match(ADV_ROW);
+    const um = !m && t.match(/^(?:T?\d{1,3}|-|–)?\s*([A-Za-z].*?)\s+(DQ|SCR|SC|WD|DNS|DNF|Scratch(?:ed)?|Disqualified|Withdr\w*)\b/i);
+    if (um) { unranked.push({ name: um[1].replace(/\s*\(.*\)\s*$/, '').trim(), mark: um[2].toUpperCase() }); continue; }
     if (!m) {
       // A diver-looking line that does not fit is a read failure, not furniture.
       if (/^(T?\d{1,3}|-)\s+[A-Za-z]/.test(t)) problems.push(`Could not read the line "${t}".`);
@@ -447,7 +450,7 @@ function advParseResults(lines) {
     else if (r.place !== i + 1) problems.push(`Place ${r.place} follows place ${p.place}. A diver line was missed.`);
     if (r.total > p.total + 0.001) problems.push(`${r.name} (${r.place}) scored more than ${p.name} (${p.place}). The sheet did not read in order.`);
   });
-  return { meet, title, titleMeta, rows, problems };
+  return { meet, title, titleMeta, rows, problems, unranked };
 }
 // The sheet must be the same sex, board and synchro as the event it was dropped on.
 function advSheetFits(meta, ev) {
@@ -471,10 +474,7 @@ async function advImport(evId, fileList) {
     if (p.problems.length || mis || !p.rows.length) {
       UI.advMsg = { bad: true, lines: [`${f.name}: nothing was loaded.`].concat(p.problems.length ? p.problems : mis ? [mis] : ['No divers were read.']) };
     } else {
-      advSave(a => {
-        a.res[evId] = { file: f.name, meet: p.meet, title: p.title, at: new Date().toISOString(), rows: p.rows };
-        delete a.ok[evId];
-      });
+      advSave(a => advPutRes(a, evId, { file: f.name, meet: p.meet, title: p.title, at: new Date().toISOString(), rows: p.rows, unranked: p.unranked || [] }));
       UI.advMsg = { bad: false, lines: [`${f.name}: ${p.rows.length} ${p.rows[0].pair ? 'teams' : 'divers'} read from "${p.title}"${p.meet ? ' (' + p.meet + ')' : ''}.`] };
     }
   } catch (e) {
@@ -499,7 +499,7 @@ async function advImportMany(fileList) {
       const hits = advAllEvents().map(x => x.ev).filter(ev => !advSheetFits(p.titleMeta, ev) && ev.round === want);
       if (hits.length !== 1) { log.push(`${f.name}: "${p.title}" ${hits.length ? 'fits ' + hits.length + ' events' : 'fits no ' + want.toLowerCase()} here. Drop it on its event below.`); continue; }
       const ev = hits[0];
-      advSave(a => { a.res[ev.id] = { file: f.name, meet: p.meet, title: p.title, at: new Date().toISOString(), rows: p.rows }; delete a.ok[ev.id]; });
+      advSave(a => advPutRes(a, ev.id, { file: f.name, meet: p.meet, title: p.title, at: new Date().toISOString(), rows: p.rows, unranked: p.unranked || [] }));
       log.push(`${f.name}: ${p.rows.length} read onto ${evName(ev)}.`);
       UI.advEv = ev.id;
     } catch (e) { log.push(`${f.name}: ${e.message || 'could not be read'}`); }
@@ -593,6 +593,72 @@ async function advDropAny(fileList) {
   if (pdf.length) await advImportMany(pdf);
 }
 
+// ── UPLOAD LOG ────────────────────────────────────────────────────────
+// Every results sheet put on an event is logged with what it replaced, so a
+// wrong drop can be rolled back in one click. Last 30 kept.
+function advPutRes(a, evId, res) {
+  a.log = a.log || [];
+  const ev = advFindEvent(evId);
+  a.log.push({ at: res.at, file: res.file, evId, ev: ev ? evName(ev) : evId, n: res.rows.length, prev: a.res[evId] || null, prevOk: a.ok[evId] || null });
+  if (a.log.length > 30) a.log.splice(0, a.log.length - 30);
+  a.res[evId] = res;
+  delete a.ok[evId];
+}
+function advUndoUpload(i) {
+  const A = advRead(), L = A.log || [], x = L[i]; if (!x) return;
+  const cur = (A.res || {})[x.evId];
+  if (!cur || cur.at !== x.at) { toast('A later sheet replaced this one; undo that first.'); return; }
+  advSave(a => {
+    if (x.prev) a.res[x.evId] = x.prev; else delete a.res[x.evId];
+    if (x.prevOk) a.ok[x.evId] = x.prevOk; else delete a.ok[x.evId];
+    a.log.splice(i, 1);
+  });
+  toast(`${x.file} removed from ${x.ev}`);
+}
+function advLogHTML() {
+  const L = advRead().log || []; if (!L.length) return '';
+  const A = advRead();
+  return `<details class="adv-redrop adv-log"><summary>Upload log (${L.length})</summary><table class="adv-tbl"><tbody>
+    ${L.map((x, i) => ({ x, i })).reverse().map(({ x, i }) => { const live = ((A.res || {})[x.evId] || {}).at === x.at;
+      return `<tr><td class="adv-club">${esc(new Date(x.at).toLocaleString())}</td><td>${esc(x.file)}</td><td>${esc(x.ev)}</td><td>${x.n} rows${x.prev ? ' (replaced ' + esc(x.prev.file) + ')' : ''}</td><td>${live ? `<button class="vol-mini" onclick="advUndoUpload(${i})">Undo</button>` : '<span class="adv-club">replaced</span>'}</td></tr>`; }).join('')}
+  </tbody></table></details>`;
+}
+
+// ── DECK VIEW AND COACH CALL SHEET ────────────────────────────────────
+// Read-only pages, sized for a phone. A snapshot: reopen to refresh.
+function advStatusOfRow(evId, r, d) {
+  const acc = advAcc(evId, advRowKey(r));
+  if (d.kind === 'declined') return ['Not attending', 'no'];
+  if (!d.adv) return null;
+  if (acc.yes) return [acc.entered ? 'Accepted · entered' : 'Accepted', 'yes'];
+  return [d.repl ? 'Invited (replacement)' : 'Waiting to hear', 'wait'];
+}
+function advOpenPage(title, body) {
+  const css = 'body{font:15px/1.4 -apple-system,Arial,sans-serif;margin:0;padding:14px;color:#111}h1{font-size:18px;margin:0 0 2px}h2{font-size:15px;margin:18px 0 6px;border-bottom:1px solid #ddd;padding-bottom:3px}.sub{color:#666;font-size:12px}.r{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid #f0f0f0}.n{font-weight:600}.c{color:#666;font-size:12px}.s{font-size:12px;font-weight:700;white-space:nowrap}.yes{color:#1a7f37}.no{color:#999}.wait{color:#b45309}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #eee;padding:6px 4px;text-align:left;vertical-align:top;font-size:13px}th{font-size:11px;color:#666}';
+  const w = window.open('', '_blank'); if (!w) { toast('Allow pop-ups to open this'); return; }
+  w.document.write(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${css}</style></head><body><h1>${esc(title)}</h1><div class="sub">${esc((S.meet && S.meet.name) || '')} · as of ${esc(new Date().toLocaleString())}</div>${body}</body></html>`);
+  w.document.close();
+}
+function advDeckView() {
+  const A = advRead();
+  const body = advAllEvents().filter(x => (A.res || {})[x.ev.id]).map(x => {
+    const C = advCompute(x.ev.id); if (!C) return '';
+    const ok = (A.ok || {})[x.ev.id];
+    const rows = C.res.rows.map((r, i) => ({ r, d: C.D.rows[i] })).map(({ r, d }) => { const st = advStatusOfRow(x.ev.id, r, d); if (!st) return '';
+      return `<div class="r"><div><div class="n">${esc(r.name)}</div><div class="c">${esc(r.club)} · ${esc(d.why)}</div></div><div class="s ${st[1]}">${esc(st[0])}</div></div>`; }).join('');
+    return `<h2>${esc(evName(x.ev))} → ${esc(C.next ? evName(C.next) : '')}</h2><div class="sub">${ok ? 'Confirmed' : 'Not yet confirmed'}</div>${rows}`;
+  }).join('');
+  advOpenPage('Advancement · deck view', body || '<p>No results loaded yet.</p>');
+}
+function advCoachSheet() {
+  const A = advRead(), by = {};
+  advAllEvents().filter(x => (A.ok || {})[x.ev.id]).forEach(x => advHandoff(x.ev.id).filter(h => !h.acc.yes).forEach(h => {
+    const k = h.coach || '(no coach on the reports)'; (by[k] = by[k] || []).push(h);
+  }));
+  const coaches = Object.keys(by).sort();
+  const body = coaches.length ? `<table><thead><tr><th>Coach</th><th>Club</th><th>Diver</th><th>Invited to</th><th>DiveMeets ID</th></tr></thead><tbody>${coaches.map(c => by[c].map((h, i) => `<tr><td>${i ? '' : `<b>${esc(c)}</b>`}</td><td>${esc(h.team)}</td><td>${esc(h.name)}${h.repl ? ' (replacement)' : ''}</td><td>${esc(h.event)}</td><td>${esc(h.dm || '')}</td></tr>`).join('')).join('')}</tbody></table>` : '<p>Nobody is waiting on an answer.</p>';
+  advOpenPage('Coach call sheet · invites still waiting', body);
+}
 // ── EVENTS THAT FEED ANOTHER ROUND ────────────────────────────────────
 function advAllEvents() {
   const out = [];
@@ -834,7 +900,7 @@ function advTracker() {
 function advTrackerHTML() {
   const T = advTracker(); if (!T.length) return '';
   const lbl = ev => `${ev.style === 'Synchronized' ? 'Synchro ' : ''}${ev.gender} ${ev.apparatus} ${ev.round.toLowerCase()}`;
-  return `<div class="adv-trk"><div class="adv-sh">Where each confirmed list stands</div>
+  return `<div class="adv-trk"><div class="adv-trk-h"><div class="adv-sh">Where each confirmed list stands</div><div class="adv-btns" style="margin:0"><button class="chip" onclick="advCoachSheet()">Coach call sheet</button><button class="chip" onclick="advDeckView()">Deck view (phone)</button></div></div>
     <table class="adv-tbl"><thead><tr><th>Event</th><th>Going</th><th>Accepted</th><th>Not attending</th><th>Entered on DiveMeets</th><th>Still to hear from</th><th>Accepted, not yet entered</th></tr></thead><tbody>
     ${T.map(t => `<tr class="adv-trk-r" onclick="UI.advEv='${t.ev.id}';UI.advMsg=null;render()" title="Open this event">
       <td><b>${esc(lbl(t.ev))}</b></td><td>${t.going}</td><td>${t.acc}</td>
@@ -1013,7 +1079,7 @@ function advSetupStripHTML() {
     <span><b>${L.athletes.length}</b> on the qualified list <span class="adv-hint">(${counting} of ${(L.sections || []).length} sections count)</span></span>
     <span><b>${nIntl}</b> non-U.S. or dual</span>
     <span>${A.agesAt ? `<b>${Object.keys(A.ages || {}).length}</b> divers with IDs and ages` : '<span class="adv-need">No DiveMeets reports</span>'}</span>
-    <span class="adv-strip-b"><button class="chip" onclick="UI.advSetupOpen=true;render()">Edit setup</button><button class="chip" title="Everything loaded here in one file, for a colleague or next season." onclick="advSaveBundle()">Save setup file</button></span>
+    <span class="adv-strip-b"><button class="chip" onclick="advDeckView()">Deck view</button><button class="chip" onclick="UI.advSetupOpen=true;render()">Edit setup</button><button class="chip" title="Everything loaded here in one file, for a colleague or next season." onclick="advSaveBundle()">Save setup file</button></span>
   </div>`;
 }
 function advSetupHTML() {
@@ -1097,6 +1163,7 @@ function advEventHTML(evId) {
         : `<button class="btn btn-p btn-sm" ${blockers.length ? 'disabled' : ''} onclick="advConfirm('${evId}')">Confirm list</button>`}
     </div>
     ${(() => { const ch = advChanges(evId, C); return ch && (ch.invite.length || ch.withdrawn.length) ? `<div class="adv-block adv-chg"><b>Changed since confirmed.</b>${ch.withdrawn.length ? ` Not going: ${esc(ch.withdrawn.join(', '))}.` : ''}${ch.invite.length ? ` <b>Invite: ${esc(ch.invite.join(', '))}.</b>` : ''} <button class="chip" onclick="advConfirm('${evId}')">Confirm the new list</button></div>` : ''; })()}
+    ${(res.unranked || []).length ? `<div class="adv-unr"><b>Not ranked on the sheet:</b> ${res.unranked.map(u => esc(u.name) + ' (' + esc(u.mark) + ')').join(', ')}. They are left out of advancement.</div>` : ''}
     ${blockers.length && !ok ? `<div class="adv-block">${blockers.map(b => `<div>${esc(b)}</div>`).join('')}</div>` : ''}
     <table class="adv-tbl"><thead><tr><th>Place</th><th>Diver</th><th>DD</th><th>Total</th><th>Status</th><th>Result</th><th></th></tr></thead><tbody>${rows}</tbody></table>
     ${ok ? advHandoffHTML(evId) : `<details class="adv-redrop"><summary>Drop a newer sheet</summary>${drop}</details>`}`;
@@ -1108,7 +1175,9 @@ function renderAdvModal() {
   const chip = x => {
     const has = (A.res || {})[x.ev.id], ok = (A.ok || {})[x.ev.id];
     const lbl = `${x.ev.style === 'Synchronized' ? 'Synchro ' : ''}${x.ev.gender} ${x.ev.apparatus}`;
-    return `<button class="evf-chip ${UI.advEv === x.ev.id ? 'on' : ''} ${ok ? 'adv-done' : has ? 'adv-has' : ''}" onclick="UI.advEv='${x.ev.id}';UI.advMsg=null;render()" title="${esc(evName(x.ev))} \u2192 ${esc(evName(x.next))}${ok ? ' (confirmed)' : has ? ' (results loaded)' : ''}">${esc(lbl)}${ok ? ' ✓' : has ? ' •' : ''}</button>`;
+    const Cx = has ? advCompute(x.ev.id) : null;
+    const flag = Cx && (Cx.D.rows.some(d => d.kind === 'tie') || (has.unranked || []).length);
+    return `<button class="evf-chip ${UI.advEv === x.ev.id ? 'on' : ''} ${ok ? 'adv-done' : has ? 'adv-has' : ''}" onclick="UI.advEv='${x.ev.id}';UI.advMsg=null;render()" title="${esc(evName(x.ev))} \u2192 ${esc(evName(x.next))}${ok ? ' (confirmed)' : has ? ' (results loaded)' : ''}">${esc(lbl)}${ok ? ' ✓' : has ? ' •' : ''}${flag ? ' <span class="adv-flag" title="Tie at the cut, or a DQ/scratch on the sheet">!</span>' : ''}</button>`;
   };
   const group = (round, label) => { const g = evs.filter(x => x.ev.round === round); return g.length ? `<div class="adv-evrow"><span class="adv-evlbl">${label}</span>${g.map(chip).join('')}</div>` : ''; };
   const ready = !!(A.list && A.intlAt);
@@ -1117,7 +1186,7 @@ function renderAdvModal() {
   const body = !fmt()
     ? `<p class="adv-hint">Add a meet Format first. Advancement uses its numbers (top N, qualifying scores, finalists, extras).</p><button class="btn" onclick="openFormat()">Open Format</button>`
     : !evs.length ? `<p class="adv-hint">No qualifier or prelim on this schedule feeds another round yet.</p>`
-    : `${setup}${msg}<div class="ann-dz adv-dz adv-dzall ${ready ? 'big' : ''}" ondragover="annDragOver(event)" ondragleave="annDragLeave(event)" ondrop="advDropMany(event)"><div class="adv-dzt"><b>${UI.advBusy ? 'Reading…' : 'Drop DiveMeets results PDFs here'}</b><div class="adv-hint">One or many at once; each goes to its event. DiveMeets CSV reports and setup files can be dropped here too.</div></div><div class="adv-dzb"><button class="chip" onclick="this.nextElementSibling.click()">Choose files…</button><input type="file" accept="application/pdf,.pdf,.csv,.json,.html,.htm" multiple style="display:none" onchange="advDropAny(this.files);this.value=''"/></div></div>${advTrackerHTML()}<div class="adv-evs">${group('Qualifier', 'Qualifier \u2192 prelim')}${group('Prelim', 'Prelim \u2192 final')}</div>${advEventHTML(UI.advEv)}`;
+    : `${setup}${msg}<div class="ann-dz adv-dz adv-dzall ${ready ? 'big' : ''}" ondragover="annDragOver(event)" ondragleave="annDragLeave(event)" ondrop="advDropMany(event)"><div class="adv-dzt"><b>${UI.advBusy ? 'Reading…' : 'Drop DiveMeets results PDFs here'}</b><div class="adv-hint">One or many at once; each goes to its event. DiveMeets CSV reports and setup files can be dropped here too.</div></div><div class="adv-dzb"><button class="chip" onclick="this.nextElementSibling.click()">Choose files…</button><input type="file" accept="application/pdf,.pdf,.csv,.json,.html,.htm" multiple style="display:none" onchange="advDropAny(this.files);this.value=''"/></div></div>${advLogHTML()}${advTrackerHTML()}<div class="adv-evs">${group('Qualifier', 'Qualifier \u2192 prelim')}${group('Prelim', 'Prelim \u2192 final')}</div>${advEventHTML(UI.advEv)}`;
   return `<div class="modal modal-xl adv-modal" onclick="event.stopPropagation()">
     <div class="modal-hd"><div><span class="modal-title">Advancement</span><div class="adv-hint">Drop the official results; get who advances under the meet's rules, with a reason for every name. A person confirms each list.</div></div>
       <button class="modal-close" aria-label="Close" onclick="UI.modal=null;render()">×</button></div>
