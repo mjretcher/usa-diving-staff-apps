@@ -1,0 +1,562 @@
+/* ═══════════════════════════════════════════════════════════════════════
+   ADVANCEMENT — who moves on, read from the official results
+   ───────────────────────────────────────────────────────────────────────
+   Drop the DiveMeets results PDF for a qualifier or a prelim and this lists
+   who advances to the next round under the meet's own published rules, with
+   the reason beside every name. A person confirms the list. Nothing here
+   moves a block, changes an entry count or tells DiveMeets anything.
+
+   It is not a second results analyzer. It leans on what is already built:
+     • the rule numbers come from the meet Format (sb-format.js, S.meet.format):
+       top N of the qualifier, "or the qualifying score", 12 finalists, up to
+       N extra non-U.S., up to N extra 10-meter juniors, minimum DD per event;
+     • the PDF is read with the dive-order importer's reader (sb-announcer.js:
+       annPdfSheetLines, annReadSheetTitle, annSplitPair, annSplitClub);
+     • the next round is found with the same links the timing uses
+       (qualifierEventFor / matchingFinalsEvents).
+
+   What the meet tells us beyond the rules, kept at the top of the schedule so
+   day and meet locks never block it (same reasoning as S.volunteers):
+
+     S.advance = {
+       list:   { at, sections:[{ name, counts }], athletes:[{ name, key, g, sec, ev:{'1m','3m','10m'} }] },
+       status: { [nameKey]: 'nonus' | 'dual' | 'us' },     // citizenship / sport nationality
+       intlAt: ISO time the international list was last loaded (null = never)
+       res:    { [eventId]: { file, meet, title, at, rows:[{ place, exh, name, club, pair, dd, total }] } },
+       ok:     { [eventId]: { at, names:[...], next } }     // confirmed lists
+     }
+
+   Rules, per the 2026 Winter Nationals documents (Qualifier Criteria;
+   Advancement & Event Format):
+
+   Qualifier → Prelim. The top N advance, or anyone who meets the Table 1
+   score. Athletes already qualified for that event (on the qualified list,
+   in a section marked "counts as already qualified") may dive for extra
+   competition; they keep their place but are skipped when the N are counted.
+   International divers receive a place and advance from a top-N place, but
+   do not displace a U.S. diver: the next U.S. diver moves up for each one.
+
+   Prelim → Final. Walk the results in order until N U.S. divers/teams are in.
+   Inside the top N: dual citizens declared for another country (and U.S.
+   citizens declared for Puerto Rico) advance and each adds a U.S. diver, no
+   cap; non-U.S. citizens advance up to the cap, highest-placing first; on
+   10-meter, juniors not meeting the DD advance up to their own cap.
+
+   Anything the sheet cannot settle (a tie at the cut, an exhibition row, a
+   DD below the minimum) is flagged and stops confirmation until a person has
+   looked at it.
+═══════════════════════════════════════════════════════════════════════ */
+
+// ── STORAGE ───────────────────────────────────────────────────────────
+function advS() {
+  if (!S.advance || typeof S.advance !== 'object') S.advance = {};
+  const a = S.advance;
+  if (!a.status) a.status = {};
+  if (!a.res) a.res = {};
+  if (!a.ok) a.ok = {};
+  return a;
+}
+function advRead() { return (S && S.advance) || {}; }
+function advSave(fn) {
+  // Like upd(), but S.advance lives outside the sessions, so a lock never
+  // refuses it. Undo still works.
+  if (typeof pushUndo === 'function') pushUndo();
+  fn(advS());
+  if (typeof saveS === 'function') saveS();
+  if (S.currentLibraryId && typeof scheduleSave === 'function') scheduleSave();
+  render();
+}
+
+// ── NAMES ─────────────────────────────────────────────────────────────
+// "Lopez Arevalo, Valentina", "Valentina Lopez Arevalo", "O'Meara" and
+// "OMeara" must all land on the same key. Letters only, first name first.
+function advKey(name) {
+  let s = String(name || '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
+  if (s.includes(',')) { const i = s.indexOf(','); s = s.slice(i + 1) + ' ' + s.slice(0, i); }
+  return s.toLowerCase().replace(/[^a-z]/g, '');
+}
+function advDisplay(name) {
+  const s = String(name || '').replace(/\s+/g, ' ').trim();
+  if (!s.includes(',')) return s;
+  const i = s.indexOf(',');
+  return (s.slice(i + 1).trim() + ' ' + s.slice(0, i).trim()).trim();
+}
+const ADV_APP_COLS = [[/^1\s*-?\s*m(eter|etre)?$/i, '1m'], [/^3\s*-?\s*m(eter|etre)?$/i, '3m'], [/^(platform|10\s*-?\s*m(eter|etre)?|tower)$/i, '10m']];
+function advAppOf(ev) {
+  if (!ev) return '';
+  if (isPlatform(ev.apparatus)) return '10m';
+  const a = String(ev.apparatus || '').toLowerCase().replace(/[^0-9a-z]/g, '');
+  return a.startsWith('1') ? '1m' : a.startsWith('3') ? '3m' : '';
+}
+
+// ── THE QUALIFIED LIST (pasted from the DiveMeets qualification page) ──
+// Select all on the page and paste. Tables copy as tab-separated cells, so
+// an empty cell is still a cell and every X stays in its column. A section
+// title is any short line that is not a table row ("National Team", "Junior
+// High Performance Squad", "Approved Petitions" ...). A heading row names the
+// sex and the column order ("Women  1 Meter  3 Meter  Platform").
+function advParseList(text) {
+  const lines = String(text || '').replace(/\r/g, '').split('\n');
+  const sections = [], athletes = [], problems = [];
+  let sec = '', g = '', cols = null;
+  const secOf = name => { if (!sections.some(s => s.name === name)) sections.push({ name, counts: !/petition/i.test(name) }); return name; };
+  for (const raw of lines) {
+    const line = raw.replace(/ /g, ' ');
+    if (!line.trim()) continue;
+    const cells = line.split('\t').map(c => c.trim());
+    const first = cells[0];
+    // Heading row: Women / Men followed by board names.
+    const sexHead = /^(women|men|girls|boys)$/i.test(first);
+    const appCells = cells.slice(1).map(c => (ADV_APP_COLS.find(([re]) => re.test(c)) || [])[1] || null);
+    if (sexHead && appCells.some(Boolean)) {
+      g = /^(women|girls)$/i.test(first) ? 'Women' : 'Men';
+      cols = appCells;
+      if (!sec) sec = secOf('Qualified');
+      continue;
+    }
+    if (sexHead && cells.length === 1) { g = /^(women|girls)$/i.test(first) ? 'Women' : 'Men'; continue; }
+    // Athlete row: "Last, First" then one cell per board.
+    if (cells.length > 1 && /,/.test(first) && cells.slice(1).every(c => c === '' || /^x$/i.test(c))) {
+      if (!cols || !g) { problems.push(`"${first}" came before any Women/Men heading row.`); continue; }
+      const ev = {};
+      cells.slice(1).forEach((c, i) => { if (/^x$/i.test(c) && cols[i]) ev[cols[i]] = true; });
+      athletes.push({ name: advDisplay(first), key: advKey(first), g, sec: sec || secOf('Qualified'), ev });
+      continue;
+    }
+    // A name with no tab after it means the copy lost the table's cells.
+    if (cells.length === 1 && /^[^,]{2,40},\s*\S/.test(first) && cols && /\s{2,}|\sX(\s|$)/i.test(first)) {
+      problems.push(`"${first}" lost its columns in the copy. Copy straight from the page in a browser.`);
+      continue;
+    }
+    // Section title: short, no comma, not page furniture.
+    if (cells.filter(Boolean).length === 1 && first.length <= 60 && !/,/.test(first)
+        && !/^(home|search|enter diver|login|sign in|meet|results|divemeets|↑)/i.test(first)) {
+      sec = secOf(first); g = ''; cols = null;
+    }
+  }
+  // Drop sections that ended up with nobody in them (page headings, menus).
+  const used = new Set(athletes.map(a => a.sec));
+  return { sections: sections.filter(s => used.has(s.name)), athletes, problems };
+}
+function advLoadList(text) {
+  const p = advParseList(text);
+  if (!p.athletes.length) { toast('No athletes were read. Select the whole qualification page, copy, and paste it here.', 5000); return; }
+  if (p.problems.length) { UI.advMsg = { bad: true, lines: p.problems.slice(0, 8) }; render(); return; }
+  advSave(a => {
+    const old = (a.list && a.list.sections) || [];
+    // Keep a section's "counts" choice if it was set before.
+    p.sections.forEach(s => { const o = old.find(x => x.name === s.name); if (o) s.counts = o.counts; });
+    a.list = { at: new Date().toISOString(), sections: p.sections, athletes: p.athletes };
+  });
+  UI.advPaste = null;
+  UI.advMsg = { bad: false, lines: [`${p.athletes.length} athletes read from ${p.sections.length} section${p.sections.length === 1 ? '' : 's'}: ${p.sections.map(s => s.name).join(', ')}.`] };
+  render();
+}
+function advSetSectionCounts(name, on) {
+  advSave(a => { const s = ((a.list && a.list.sections) || []).find(x => x.name === name); if (s) s.counts = !!on; });
+}
+function advListed(key, app) {
+  const L = advRead().list; if (!L) return [];
+  return (L.athletes || []).filter(x => x.key === key && (!app || x.ev[app]));
+}
+function advPrequalified(key, app) {
+  const L = advRead().list; if (!L) return null;
+  const counts = new Set((L.sections || []).filter(s => s.counts).map(s => s.name));
+  return advListed(key, app).find(x => counts.has(x.sec)) || null;
+}
+function advIsJuniorSquad(key) {
+  const L = advRead().list; if (!L) return false;
+  return (L.athletes || []).some(x => x.key === key && /junior\s+high\s+performance|jhps/i.test(x.sec));
+}
+
+// ── INTERNATIONAL AND DUAL-CITIZEN LIST ───────────────────────────────
+// One athlete per line. Anything after a tab (or " - ") is read for the
+// status: "dual", "declared" or "Puerto Rico" make a non-displacing dual
+// citizen; otherwise the athlete is a non-U.S. citizen.
+function advParseIntl(text) {
+  const out = [];
+  String(text || '').replace(/\r/g, '').split('\n').forEach(raw => {
+    const line = raw.replace(/ /g, ' ').trim();
+    if (!line) return;
+    let cells = line.split('\t').map(c => c.trim()).filter(Boolean);
+    if (cells.length === 1 && / [-–] /.test(line)) cells = line.split(/ [-–] /).map(c => c.trim());
+    const name = cells[0];
+    const rest = cells.slice(1).join(' ');
+    if (!/[A-Za-z]{2}/.test(name)) return;
+    if (/^(name|athlete|diver)$/i.test(name)) return; // a header row
+    const kind = /\b(us|u\.s\.|usa|united states)\b/i.test(rest) && !/dual|puerto/i.test(rest) ? 'us'
+      : /dual|declared|puerto\s*rico/i.test(rest) ? 'dual' : 'nonus';
+    out.push({ name: advDisplay(name), key: advKey(name), kind, note: rest });
+  });
+  return out;
+}
+function advLoadIntl(text) {
+  const list = advParseIntl(text);
+  if (!list.length) { toast('No names were read. Paste one athlete per line.'); return; }
+  advSave(a => {
+    list.forEach(x => { a.status[x.key] = x.kind; });
+    a.intlAt = new Date().toISOString();
+    a.intlNames = Object.assign(a.intlNames || {}, Object.fromEntries(list.map(x => [x.key, x.name + (x.note ? ' (' + x.note + ')' : '')])));
+  });
+  UI.advIntlPaste = null;
+  const n = k => list.filter(x => x.kind === k).length;
+  UI.advMsg = { bad: false, lines: [`${list.length} athletes read: ${n('nonus')} non-U.S., ${n('dual')} dual citizen${n('dual') === 1 ? '' : 's'} declared for another country.`] };
+  render();
+}
+function advNoIntl() { advSave(a => { a.intlAt = new Date().toISOString(); }); }
+function advSetStatus(key, kind) { advSave(a => { if (kind === 'us') delete a.status[key]; else a.status[key] = kind; }); }
+function advStatusOf(key) { return (advRead().status || {})[key] || 'us'; }
+
+// ── READING A RESULTS SHEET ───────────────────────────────────────────
+// DiveMeets "Event Results" printout:
+//   2026 USA Diving Winter Nationals Qualifier   ( 12/09/26 - 12/10/26 )
+//   570 Event : Senior Women Platform (Final)
+//   Place Diver                                   DD      Total
+//   -    Luisa Fragoeiro Arco (Tennesse Aquatics Diving)  14.70  273.45  E
+//   1    Bailey Monette (Minnesota Diving Academy)        14.00  247.40
+// A qualifier is printed as a "Final" of the qualifier meet, so the round is
+// taken from the event this sheet is dropped on, never from the title.
+const ADV_ROW = /^(T?\d{1,3}|-|–)\s+(\S.*?)\s+(\d{1,2}\.\d{1,2})\s+(\d{1,4}\.\d{1,2})(?:\s+([A-Z]{1,3}))?$/;
+function advParseResults(lines) {
+  let meet = '', title = '', titleMeta = null;
+  const rows = [], problems = [];
+  let inTable = false;
+  for (const ln of lines) {
+    const t = String(ln.text || ln || '').replace(/\s+/g, ' ').trim();
+    if (!t) continue;
+    if (!meet && /^\d{4}\s.+/.test(t) && !/Event\s*:/i.test(t)) meet = t.replace(/\(\s*\d{2}\/\d{2}\/\d{2}.*$/, '').trim();
+    const em = t.match(/\bEvent\s*:\s*(.+)$/i);
+    if (em) {
+      if (title && rows.length) { problems.push('This printout holds more than one event. Print each event on its own.'); break; }
+      title = em[1].trim();
+      titleMeta = typeof annReadSheetTitle === 'function' ? annReadSheetTitle(title) : null;
+      continue;
+    }
+    if (/^Place\s+Diver/i.test(t)) { inTable = true; continue; }
+    if (!inTable) continue;
+    if (/^(www\.|Page\b|Meet Sponsored|USA DIVING$)/i.test(t)) continue;
+    const m = t.match(ADV_ROW);
+    if (!m) {
+      // A diver-looking line that does not fit is a read failure, not furniture.
+      if (/^(T?\d{1,3}|-)\s+[A-Za-z]/.test(t)) problems.push(`Could not read the line "${t}".`);
+      continue;
+    }
+    const people = (typeof annSplitPair === 'function' ? annSplitPair(m[2]) : [m[2]]).map(p => typeof annSplitClub === 'function' ? annSplitClub(p) : { name: p, club: '' });
+    const exh = m[1] === '-' || m[1] === '–' || m[5] === 'E';
+    rows.push({
+      place: exh ? null : Number(String(m[1]).replace(/^T/, '')),
+      tie: /^T/.test(m[1]),
+      exh, flag: m[5] || '',
+      name: people.map(p => p.name).join(' / '),
+      names: people.map(p => p.name),
+      club: [...new Set(people.map(p => p.club).filter(Boolean))].join(' / '),
+      pair: people.length > 1,
+      dd: Number(m[3]), total: Number(m[4]),
+    });
+  }
+  if (!title) problems.push('No "Event :" title line was found. Is this a DiveMeets Event Results printout?');
+  // Places must run 1, 2, 3 ... (a tie repeats a place and skips the next).
+  const placed = rows.filter(r => r.place != null);
+  placed.forEach((r, i) => {
+    if (i === 0) { if (r.place !== 1) problems.push(`The first place read is ${r.place}, not 1. A diver line was missed.`); return; }
+    const p = placed[i - 1];
+    if (r.place === p.place) { if (Math.abs(r.total - p.total) > 0.001) problems.push(`Two divers share ${r.place}th with different totals.`); }
+    else if (r.place !== i + 1) problems.push(`Place ${r.place} follows place ${p.place}. A diver line was missed.`);
+    if (r.total > p.total + 0.001) problems.push(`${r.name} (${r.place}) scored more than ${p.name} (${p.place}). The sheet did not read in order.`);
+  });
+  return { meet, title, titleMeta, rows, problems };
+}
+// The sheet must be the same sex, board and synchro as the event it was dropped on.
+function advSheetFits(meta, ev) {
+  if (!meta || !ev) return 'The sheet title could not be read.';
+  if (Boolean(meta.synchro) !== (ev.style === 'Synchronized')) return `The sheet is ${meta.synchro ? '' : 'not '}synchro; ${evName(ev)} is ${ev.style === 'Synchronized' ? '' : 'not '}synchro.`;
+  const sx = s => /^(women|girls|female)/i.test(s || '') ? 'f' : /^(men|boys|male)/i.test(s || '') ? 'm' : '';
+  if (sx(meta.gender) && sx(ev.gender) && sx(meta.gender) !== sx(ev.gender)) return `The sheet is ${meta.gender}; ${evName(ev)} is ${ev.gender}.`;
+  if (meta.apparatus && !sameApparatus(meta.apparatus === 'Platform' ? '10-Meter' : meta.apparatus, ev.apparatus) && !(isPlatform(meta.apparatus) && isPlatform(ev.apparatus)))
+    return `The sheet is ${meta.apparatus}; ${evName(ev)} is ${ev.apparatus}.`;
+  return '';
+}
+async function advImport(evId, fileList) {
+  const f = Array.from(fileList || []).find(x => /\.pdf$/i.test(x.name) || x.type === 'application/pdf');
+  if (!f) { UI.advMsg = { bad: true, lines: ['That was not a PDF. Drop the DiveMeets Event Results printout.'] }; render(); return; }
+  const ev = advFindEvent(evId); if (!ev) return;
+  UI.advBusy = true; UI.advMsg = null; render();
+  try {
+    const lines = await annPdfSheetLines(f);
+    const p = advParseResults(lines);
+    const mis = p.title ? advSheetFits(p.titleMeta, ev) : '';
+    if (p.problems.length || mis || !p.rows.length) {
+      UI.advMsg = { bad: true, lines: [`${f.name}: nothing was loaded.`].concat(p.problems.length ? p.problems : mis ? [mis] : ['No divers were read.']) };
+    } else {
+      advSave(a => {
+        a.res[evId] = { file: f.name, meet: p.meet, title: p.title, at: new Date().toISOString(), rows: p.rows };
+        delete a.ok[evId];
+      });
+      UI.advMsg = { bad: false, lines: [`${f.name}: ${p.rows.length} ${p.rows[0].pair ? 'teams' : 'divers'} read from "${p.title}"${p.meet ? ' (' + p.meet + ')' : ''}.`] };
+    }
+  } catch (e) {
+    UI.advMsg = { bad: true, lines: [`${f.name}: ${e.message || 'could not be read'}`] };
+  }
+  UI.advBusy = false;
+  render();
+}
+function advDrop(e, evId) { e.preventDefault(); e.stopPropagation(); try { e.currentTarget.classList.remove('ann-dz-over'); } catch (x) { } advImport(evId, e.dataTransfer && e.dataTransfer.files); }
+function advPick(input, evId) { advImport(evId, input.files); input.value = ''; }
+
+// ── EVENTS THAT FEED ANOTHER ROUND ────────────────────────────────────
+function advAllEvents() {
+  const out = [];
+  (S.sessions || []).forEach(sess => {
+    if (sess.isPractice) return;
+    (sess.events || []).forEach(ev => {
+      if (ev.style === 'Custom Block') return;
+      if (ev.round !== 'Qualifier' && ev.round !== 'Prelim') return;
+      const next = advNextEvent(ev);
+      if (!next) return;
+      out.push({ ev, sess, next });
+    });
+  });
+  return out;
+}
+function advFindEvent(evId) {
+  for (const sess of S.sessions || []) for (const ev of sess.events || []) if (ev.id === evId) return ev;
+  return null;
+}
+function advNextEvent(ev) {
+  if (ev.round === 'Qualifier') {
+    for (const sess of S.sessions || []) for (const p of sess.events || []) {
+      if (p.round === 'Prelim' && p.style !== 'Synchronized' && qualifierEventFor(p) === ev) return p;
+    }
+    return null;
+  }
+  if (ev.round === 'Prelim') return (matchingFinalsEvents(S, ev) || [])[0] || null;
+  return null;
+}
+
+// ── THE RULES ─────────────────────────────────────────────────────────
+// The format row whose numbers apply. A qualifier has the same board and sex
+// as the prelim it feeds; fmtRowFor reads both the same way.
+function advRules(ev) {
+  const f = fmt() || {};
+  const row = fmtRowFor(ev) || {};
+  const q = ev.round === 'Qualifier';
+  return {
+    q,
+    n: q ? (fmtNum(f.qualTopN) || 0) : (fmtNum(f.finalists) || 12),
+    score: q && f.qualOrScore ? fmtNum(row.score) : null,
+    dd: fmtNum(row.dd),
+    capNonUS: q ? null : (fmtNum(f.extraNonUS) || 0),
+    capJr: (!q && advAppOf(ev) === '10m' && ev.style !== 'Synchronized') ? (fmtNum(f.extraJunior10m) || 0) : 0,
+    app: advAppOf(ev),
+    synchro: ev.style === 'Synchronized',
+  };
+}
+function advOrd(n) { const s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
+// A team takes the strongest restriction of its two divers.
+function advRowStatus(r) {
+  const ks = (r.names || [r.name]).map(advKey);
+  const st = ks.map(advStatusOf);
+  return st.includes('nonus') ? 'nonus' : st.includes('dual') ? 'dual' : 'us';
+}
+// Pure: rows + rules + lookups in, one decision per row out.
+//   look.status(row) → 'us' | 'nonus' | 'dual'
+//   look.pre(row)    → the list entry that already qualifies this diver, or null
+//   look.junior(row) → true for a junior (Junior HP Squad) diver
+function advDecide(rows, R, look) {
+  const order = rows.map((r, i) => ({ r, i })).sort((a, b) => b.r.total - a.r.total || (a.r.place || 999) - (b.r.place || 999) || a.i - b.i);
+  const out = new Array(rows.length);
+  let us = 0, rank = 0, nNonUS = 0, nJr = 0, lastUSTotal = null;
+  const flags = [];
+  for (const { r, i } of order) {
+    const st = look.status(r);
+    const pre = R.q ? look.pre(r) : null;
+    const jr = look.junior(r);
+    const scoreOK = R.score != null && r.total >= R.score - 1e-9;
+    const ddLow = R.dd != null && r.dd < R.dd - 1e-9;
+    const d = { st, pre: !!pre, jr, adv: false, why: '', warn: '', kind: '' };
+    out[i] = d;
+    if (pre) {
+      d.kind = 'pre';
+      d.why = `Already qualified (${pre.sec}); does not take a spot`;
+      if (r.exh) d.warn = 'Exhibition on the sheet';
+      continue;
+    }
+    rank++;
+    const jrNoDD = !R.q && R.capJr && jr && ddLow;
+    const nonDisp = st !== 'us' || jrNoDD;
+    if (!nonDisp) {
+      if (us < R.n) { us++; lastUSTotal = r.total; d.adv = true; d.kind = 'place'; d.why = R.q ? `Spot ${us} of ${R.n}` : `U.S. ${R.synchro ? 'team' : 'finalist'} ${us} of ${R.n}`; }
+      else if (lastUSTotal != null && Math.abs(r.total - lastUSTotal) < 1e-6) { d.kind = 'tie'; d.why = `Tied with the last U.S. place at ${r.total.toFixed(2)}`; d.warn = 'Tie at the cut: the rulebook decides'; }
+      else if (scoreOK) { d.adv = true; d.kind = 'score'; d.why = `Qualifying score ${r.total.toFixed(2)} (needs ${R.score})`; }
+      else { d.kind = 'out'; d.why = R.q && R.score != null ? `Outside the top ${R.n}; below ${R.score}` : `Outside the top ${R.n} U.S.`; }
+      if (d.adv && ddLow && !(R.app === '10m' && jr)) d.warn = R.q ? `List DD ${r.dd.toFixed(1)}; must meet ${R.dd.toFixed(1)} at the championships` : `List DD ${r.dd.toFixed(1)} is below the ${R.dd.toFixed(1)} minimum`;
+    } else {
+      const within = rank <= R.n;
+      const label = st === 'dual' ? 'Dual citizen declared for another country' : st === 'nonus' ? 'Non-U.S.' : 'Junior below the DD on 10-meter';
+      if (within && st === 'dual') { d.adv = true; d.kind = 'extra'; d.why = `${label}, ${advOrd(rank)}: advances and adds a U.S. place`; }
+      else if (within && st === 'nonus' && (R.capNonUS == null || nNonUS < R.capNonUS)) { nNonUS++; d.adv = true; d.kind = 'extra'; d.why = `${label}, ${advOrd(rank)}: advances${R.capNonUS != null ? `, extra ${nNonUS} of ${R.capNonUS}` : ' without displacing a U.S. diver'}`; }
+      else if (within && st === 'us' && jrNoDD && nJr < R.capJr) { nJr++; d.adv = true; d.kind = 'extra'; d.why = `${label} (${r.dd.toFixed(1)} of ${R.dd.toFixed(1)}), ${advOrd(rank)}: extra ${nJr} of ${R.capJr}`; }
+      else if (scoreOK && R.q) { d.adv = true; d.kind = 'score'; d.why = `${label}; qualifying score ${r.total.toFixed(2)}`; }
+      else { d.kind = 'out'; d.why = within ? `${label}, ${advOrd(rank)}: beyond the ${st === 'nonus' ? R.capNonUS : R.capJr} allowed` : `${label}, outside the top ${R.n}`; }
+    }
+    if (r.exh) d.warn = (d.warn ? d.warn + '; ' : '') + 'Marked exhibition (E) on the sheet: confirm it should be ranked';
+  }
+  // A tie on the last place means the people tied with it need a ruling too.
+  const ties = out.filter(d => d.kind === 'tie').length;
+  if (ties) flags.push(`${ties} tied at the cut line`);
+  const warns = out.filter(d => d.warn).length;
+  return { rows: out, flags, warns, advancing: out.filter(d => d.adv).length, usIn: us, short: us < R.n };
+}
+function advCompute(evId) {
+  const ev = advFindEvent(evId); if (!ev) return null;
+  const res = (advRead().res || {})[evId]; if (!res) return null;
+  const R = advRules(ev);
+  const D = advDecide(res.rows, R, {
+    status: advRowStatus,
+    pre: r => r.pair ? null : advPrequalified(advKey(r.name), R.app),
+    junior: r => !r.pair && advIsJuniorSquad(advKey(r.name)),
+  });
+  return { ev, res, R, D, next: advNextEvent(ev) };
+}
+
+// ── CONFIRM, PRINT, CSV ───────────────────────────────────────────────
+function advBlockers(C) {
+  const b = [];
+  const A = advRead();
+  if (!A.intlAt) b.push('Load the international list (or say there are none) so nobody is counted as U.S. by default.');
+  if (C.R.q && !A.list) b.push('Load the qualified list so prequalified divers are not counted toward the top ' + C.R.n + '.');
+  if (C.D.flags.length) b.push(...C.D.flags.map(f => f.charAt(0).toUpperCase() + f.slice(1) + '. Settle it before confirming.'));
+  if (!C.R.n) b.push('The meet Format has no number advancing for this round.');
+  return b;
+}
+function advConfirm(evId) {
+  const C = advCompute(evId); if (!C) return;
+  const b = advBlockers(C);
+  if (b.length) { toast(b[0], 5000); return; }
+  const go = () => advSave(a => {
+    a.ok[evId] = { at: new Date().toISOString(), next: C.next ? evName(C.next) : '', names: C.res.rows.filter((r, i) => C.D.rows[i].adv).map(r => r.name) };
+  });
+  if (C.D.warns) askConfirm({ title: 'Confirm with warnings?', message: `${C.D.warns} row${C.D.warns === 1 ? ' has' : 's have'} a warning. Confirm only once each has been checked.`, confirmText: 'Confirm', onConfirm: go });
+  else go();
+}
+function advUnconfirm(evId) { advSave(a => { delete a.ok[evId]; }); }
+function advClearResults(evId) {
+  askConfirm({ title: 'Remove these results?', message: 'The sheet and any confirmation for this event are removed. You can undo with Cmd+Z.', confirmText: 'Remove', danger: true,
+    onConfirm: () => advSave(a => { delete a.res[evId]; delete a.ok[evId]; }) });
+}
+function advCsv(evId) {
+  const C = advCompute(evId); if (!C) return;
+  const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const lines = [['Event', 'Place', 'Diver', 'Club', 'DD', 'Total', 'Status', 'Advances', 'Reason', 'Check'].join(',')];
+  C.res.rows.forEach((r, i) => { const d = C.D.rows[i]; lines.push([evName(C.ev), r.exh ? 'E' : r.place, r.name, r.club, r.dd.toFixed(2), r.total.toFixed(2), ADV_ST_L[d.st], d.adv ? 'Yes' : d.kind === 'pre' ? 'Already qualified' : d.kind === 'tie' ? 'Tie' : 'No', d.why, d.warn].map(q).join(',')); });
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = `advancement-${String(evName(C.ev)).replace(/[^A-Za-z0-9]+/g, '-').toLowerCase()}.csv`; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+function advPrint(evId) {
+  const C = advCompute(evId); if (!C) return;
+  const e = esc, ok = (advRead().ok || {})[evId];
+  const adv = C.res.rows.map((r, i) => ({ r, d: C.D.rows[i] })).filter(x => x.d.adv);
+  const title = (S.meet && S.meet.name) || 'USA Diving';
+  const body = `<h1>${e(title)}</h1><h2>${e(evName(C.ev))}: advancing to ${e(C.next ? evName(C.next) : 'the next round')}</h2>
+    <p class="sub">From ${e(C.res.file)}${C.res.meet ? ', ' + e(C.res.meet) : ''}. ${ok ? 'Confirmed ' + e(new Date(ok.at).toLocaleString()) + '.' : '<b>Not yet confirmed.</b>'}</p>
+    <table><thead><tr><th>Place</th><th>Diver</th><th>Club</th><th>Total</th><th>Reason</th></tr></thead><tbody>
+    ${adv.map(x => `<tr><td>${x.r.exh ? 'E' : x.r.place}</td><td>${e(x.r.name)}</td><td>${e(x.r.club)}</td><td>${x.r.total.toFixed(2)}</td><td>${e(x.d.why)}${x.d.warn ? `<br><i>${e(x.d.warn)}</i>` : ''}</td></tr>`).join('')}
+    </tbody></table><p class="sub">${adv.length} advancing. Rules from the meet Format: ${C.R.q ? `top ${C.R.n}${C.R.score != null ? ` or ${C.R.score}` : ''}, prequalified divers skipped` : `${C.R.n} U.S. finalists${C.R.capNonUS ? `, up to ${C.R.capNonUS} non-U.S.` : ''}${C.R.capJr ? `, up to ${C.R.capJr} juniors below the DD` : ''}, declared dual citizens added`}.</p>`;
+  const css = 'body{font:12px/1.4 Arial,sans-serif;color:#000;margin:24px}h1{font-size:16px;margin:0}h2{font-size:14px;margin:4px 0 8px}.sub{color:#333;margin:6px 0}table{border-collapse:collapse;width:100%;margin-top:8px}th,td{border:1px solid #999;padding:4px 6px;text-align:left;vertical-align:top}th{background:#eee}.np{position:fixed;top:10px;right:10px}@media print{.np{display:none}}';
+  const w = window.open('', '_blank'); if (!w) { toast('Allow pop-ups to print'); return; }
+  w.document.write(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${e(evName(C.ev))} advancement</title><style>${css}</style></head><body><button class="np" onclick="window.print()">Print</button>${body}</body></html>`);
+  w.document.close();
+}
+
+// ── THE PANEL ─────────────────────────────────────────────────────────
+const ADV_ST_L = { us: 'U.S.', nonus: 'Non-U.S.', dual: 'Dual (declared other)' };
+function openAdvancement(evId) {
+  UI.barMenu = false;
+  UI.modal = 'advance';
+  if (evId) UI.advEv = evId;
+  UI.advMsg = null;
+  render();
+}
+function advSetupHTML() {
+  const A = advRead(), L = A.list;
+  const listLine = L
+    ? `<b>${L.athletes.length}</b> athletes, loaded ${esc(new Date(L.at).toLocaleString())}`
+    : '<span class="adv-need">Not loaded</span>';
+  const secs = L ? (L.sections || []).map(s => `<label class="adv-sec"><input type="checkbox" ${s.counts ? 'checked' : ''} onchange="advSetSectionCounts(${esc(JSON.stringify(s.name))},this.checked)"/> ${esc(s.name)} <span>${L.athletes.filter(a => a.sec === s.name).length}</span></label>`).join('') : '';
+  const nIntl = Object.values(A.status || {}).filter(v => v !== 'us').length;
+  const intlLine = A.intlAt ? `<b>${nIntl}</b> non-U.S. or dual, loaded ${esc(new Date(A.intlAt).toLocaleString())}` : '<span class="adv-need">Not loaded</span>';
+  return `<div class="adv-setup">
+    <div class="adv-step"><div class="adv-sh">1 · Qualified list</div><div class="adv-sl">${listLine}</div>
+      ${secs ? `<div class="adv-hint">Ticked sections count as already qualified: those divers may dive the qualifier but never take a spot.</div><div class="adv-secs">${secs}</div>` : ''}
+      ${UI.advPaste != null ? `<textarea class="adv-ta" id="adv-list-ta" placeholder="On the DiveMeets qualification list page: Ctrl+A, Ctrl+C, then paste here."></textarea>
+        <div class="adv-btns"><button class="btn btn-p btn-sm" onclick="advLoadList(document.getElementById('adv-list-ta').value)">Read the list</button><button class="btn btn-sm" onclick="UI.advPaste=null;render()">Cancel</button></div>`
+        : `<button class="chip" onclick="UI.advPaste='';render()">${L ? 'Replace' : 'Paste the list'}…</button>`}
+    </div>
+    <div class="adv-step"><div class="adv-sh">2 · International and dual citizens</div><div class="adv-sl">${intlLine}</div>
+      ${UI.advIntlPaste != null ? `<textarea class="adv-ta" id="adv-intl-ta" placeholder="One athlete per line. After a tab: the country, or &quot;dual&quot; / &quot;Puerto Rico&quot; for a declared dual citizen."></textarea>
+        <div class="adv-btns"><button class="btn btn-p btn-sm" onclick="advLoadIntl(document.getElementById('adv-intl-ta').value)">Read the list</button><button class="btn btn-sm" onclick="UI.advIntlPaste=null;render()">Cancel</button></div>`
+        : `<div class="adv-btns"><button class="chip" onclick="UI.advIntlPaste='';render()">${A.intlAt ? 'Add more' : 'Paste the list'}…</button>${A.intlAt ? '' : `<button class="chip" onclick="advNoIntl()">There are none</button>`}</div>`}
+      <div class="adv-hint">Any diver can also be changed on the results below.</div>
+    </div>
+  </div>`;
+}
+function advEventHTML(evId) {
+  const ev = advFindEvent(evId);
+  if (!ev) return `<div class="adv-hint" style="padding:30px;text-align:center">Choose an event above.</div>`;
+  const next = advNextEvent(ev);
+  const res = (advRead().res || {})[evId];
+  const drop = `<div class="ann-dz adv-dz" ondragover="annDragOver(event)" ondragleave="annDragLeave(event)" ondrop="advDrop(event,'${evId}')">
+      <div style="font-weight:700;color:var(--navy)">${UI.advBusy ? 'Reading…' : `Drop the DiveMeets results PDF for ${esc(evName(ev))}`}</div>
+      <div class="adv-hint">The Event Results printout. One event per file.</div>
+      <label class="chip" style="margin-top:6px;cursor:pointer">Choose file…<input type="file" accept="application/pdf,.pdf" style="display:none" onchange="advPick(this,'${evId}')"/></label>
+    </div>`;
+  if (!res) return drop;
+  const C = advCompute(evId);
+  const ok = (advRead().ok || {})[evId];
+  const blockers = advBlockers(C);
+  const rows = C.res.rows.map((r, i) => {
+    const d = C.D.rows[i];
+    const key = r.pair ? null : advKey(r.name);
+    const sel = key ? `<select class="adv-st" onchange="advSetStatus('${key}',this.value)" ${ok ? 'disabled' : ''}>${Object.entries(ADV_ST_L).map(([k, l]) => `<option value="${k}" ${d.st === k ? 'selected' : ''}>${l}</option>`).join('')}</select>` : esc(ADV_ST_L[d.st]);
+    const cls = d.adv ? 'in' : d.kind === 'pre' ? 'pre' : d.kind === 'tie' ? 'tie' : 'outr';
+    return `<tr class="adv-r ${cls}"><td>${r.exh ? 'E' : r.place}</td><td><b>${esc(r.name)}</b><div class="adv-club">${esc(r.club)}</div></td><td>${r.dd.toFixed(1)}</td><td>${r.total.toFixed(2)}</td><td>${sel}${d.jr ? ' <span class="adv-tag">Jr HPS</span>' : ''}</td>
+      <td><span class="adv-res">${d.adv ? 'Advances' : d.kind === 'pre' ? 'Already in' : d.kind === 'tie' ? 'Tie' : 'Out'}</span> ${esc(d.why)}${d.warn ? `<div class="adv-warn">${esc(d.warn)}</div>` : ''}</td></tr>`;
+  }).join('');
+  const R = C.R;
+  const rule = R.q ? `Top ${R.n}${R.score != null ? ` or a score of ${R.score}` : ''}; prequalified divers skipped; internationals do not displace a U.S. diver.`
+    : `${R.n} U.S. ${R.synchro ? 'teams' : 'divers'}; declared dual citizens added without a cap${R.capNonUS ? `; up to ${R.capNonUS} non-U.S.` : ''}${R.capJr ? `; up to ${R.capJr} juniors below the ${R.dd} DD` : ''}.`;
+  return `<div class="adv-head">
+      <div><b>${C.D.advancing}</b> advance to <b>${esc(next ? evName(next) : 'the next round')}</b>${C.D.short ? ` <span class="adv-warn">only ${C.D.usIn} U.S. on the sheet</span>` : ''}
+        <div class="adv-hint">${esc(rule)} From the meet Format. Sheet: ${esc(res.file)}${res.meet ? ', ' + esc(res.meet) : ''}.</div></div>
+      <span style="flex:1"></span>
+      <button class="chip" onclick="advPrint('${evId}')">Print</button><button class="chip" onclick="advCsv('${evId}')">CSV</button>
+      <button class="chip" onclick="advClearResults('${evId}')">Remove sheet</button>
+      ${ok ? `<span class="adv-ok">Confirmed ${esc(new Date(ok.at).toLocaleString())}</span><button class="chip" onclick="advUnconfirm('${evId}')">Reopen</button>`
+        : `<button class="btn btn-p btn-sm" ${blockers.length ? 'disabled' : ''} onclick="advConfirm('${evId}')">Confirm list</button>`}
+    </div>
+    ${blockers.length && !ok ? `<div class="adv-block">${blockers.map(b => `<div>${esc(b)}</div>`).join('')}</div>` : ''}
+    <table class="adv-tbl"><thead><tr><th>Place</th><th>Diver</th><th>DD</th><th>Total</th><th>Status</th><th>Result</th></tr></thead><tbody>${rows}</tbody></table>
+    ${ok ? '' : `<details class="adv-redrop"><summary>Drop a newer sheet</summary>${drop}</details>`}`;
+}
+function renderAdvModal() {
+  const evs = advAllEvents();
+  if (!UI.advEv || !evs.some(x => x.ev.id === UI.advEv)) UI.advEv = evs[0] ? evs[0].ev.id : null;
+  const A = advRead();
+  const chip = x => {
+    const has = (A.res || {})[x.ev.id], ok = (A.ok || {})[x.ev.id];
+    return `<button class="evf-chip ${UI.advEv === x.ev.id ? 'on' : ''}" onclick="UI.advEv='${x.ev.id}';UI.advMsg=null;render()" title="Feeds ${esc(evName(x.next))}">${esc(evName(x.ev))}${ok ? ' ✓' : has ? ' •' : ''}</button>`;
+  };
+  const msg = UI.advMsg ? `<div class="hours-note ${UI.advMsg.bad ? 'bad' : ''}">${UI.advMsg.lines.map(esc).join('<br>')}</div>` : '';
+  const body = !fmt()
+    ? `<p class="adv-hint">Add a meet Format first. Advancement uses its numbers (top N, qualifying scores, finalists, extras).</p><button class="btn" onclick="openFormat()">Open Format</button>`
+    : !evs.length ? `<p class="adv-hint">No qualifier or prelim on this schedule feeds another round yet.</p>`
+    : `${advSetupHTML()}${msg}<div class="chiprow adv-evs">${evs.map(chip).join('')}</div>${advEventHTML(UI.advEv)}`;
+  return `<div class="modal modal-xl adv-modal" onclick="event.stopPropagation()">
+    <div class="modal-hd"><div><span class="modal-title">Advancement</span><div class="adv-hint">Drop the official results; get who advances under the meet's rules, with a reason for every name. A person confirms each list.</div></div>
+      <button class="modal-close" aria-label="Close" onclick="UI.modal=null;render()">×</button></div>
+    <div class="modal-body adv-body">${body}</div>
+    <div class="modal-foot"><button class="btn btn-p" onclick="UI.modal=null;render()">Done</button></div>
+  </div>`;
+}

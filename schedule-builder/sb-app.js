@@ -3438,6 +3438,7 @@ function renderBar(timed){
         <button class="bb" onclick="openPlanner()" title="Put every event's rounds on days from one grid">Plan events</button>
         ${typeof openFormat==='function'?`<button class="bb" onclick="openFormat()" title="The meet's published rules: finalists, qualifier advancement, dives and DD minimums. Shows the longest each day can run.">Format</button>`:''}
         <button class="bb" onclick="openEntries()">Entries</button>
+        ${typeof openAdvancement==='function'&&typeof fmt==='function'&&fmt()?`<button class="bb" onclick="openAdvancement()" title="Drop the official results of a qualifier or prelim and see who advances under the meet's rules">Advancement</button>`:''}
         ${typeof openVolunteers==='function'?`<button class="bb" onclick="openVolunteers()" title="Announcer, Gen 7 / DiveMeets operator and score writer for every event">Volunteers</button>`:''}
         ${projectionsApply()?`<button class="bb" onclick="openProjections()">Projections</button>`:((typeof srMeetFamily==='function'&&srMeetFamily())?`<button class="bb" onclick="openSeniorProjections()" title="Last year's fields for this meet beside what the schedule is sized for">Projections</button>`:'')}
         <button class="bb" onclick="openNewSchedule()" title="Start a new schedule — blank or from a template">New</button><button class="bb" onclick="openLibrary()">Library</button>
@@ -6070,7 +6071,8 @@ function renderModal(timed){
     ...(typeof renderLiveApproveModal==='function'?{'live-approve':renderLiveApproveModal}:{}),
     ...(typeof renderLivePaceModal==='function'?{'live-pace':renderLivePaceModal}:{}),
     ...(typeof renderRecoveryModal==='function'?{'live-recovery':renderRecoveryModal}:{}),
-    ...(typeof renderVolModal==='function'?{'volunteers':renderVolModal}:{})};
+    ...(typeof renderVolModal==='function'?{'volunteers':renderVolModal}:{}),
+    ...(typeof renderAdvModal==='function'?{'advance':renderAdvModal}:{})};
   const fn=fns[UI.modal];if(!fn)return'';
   return`<div class="modal-bg" onclick="if(event.target===this){UI.modal=null;render()}">${fn(timed)}</div>`;
 }
