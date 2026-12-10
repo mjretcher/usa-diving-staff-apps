@@ -785,6 +785,32 @@ function advCoachSheet() {
   const body = coaches.length ? `<table><thead><tr><th>Coach</th><th>Club</th><th>Diver</th><th>Invited to</th><th>DiveMeets ID</th></tr></thead><tbody>${coaches.map(c => by[c].map((h, i) => `<tr><td>${i ? '' : `<b>${esc(c)}</b>`}</td><td>${esc(h.team)}</td><td>${esc(h.name)}${h.repl ? ' (replacement)' : ''}</td><td>${esc(h.event)}</td><td>${esc(h.dm || '')}</td></tr>`).join('')).join('')}</tbody></table>` : '<p>Nobody is waiting on an answer.</p>';
   advOpenPage('Coach call sheet · invites still waiting', body);
 }
+// ── END-OF-MEET SUMMARY ───────────────────────────────────────────────
+// Every event with results: who advanced and why, who declined (with the
+// reason given), which replacements were used, staff rulings on petitions and
+// exhibition rows, and where each list stands. Printable.
+function advSummary() {
+  const A = advRead();
+  const body = advAllEvents().filter(x => (A.res || {})[x.ev.id]).map(x => {
+    const C = advCompute(x.ev.id); if (!C) return '';
+    const ok = (A.ok || {})[x.ev.id];
+    const rows = C.res.rows.map((r, i) => ({ r, d: C.D.rows[i] }));
+    const adv = rows.filter(y => y.d.adv), dec = rows.filter(y => y.d.kind === 'declined'), rep = adv.filter(y => y.d.repl);
+    const exh = rows.filter(y => y.d.kind === 'exh' || (y.r.exh && (((A.exh || {})[x.ev.id]) || {})[advRowKey(y.r)] === 'rank'));
+    const pet = rows.filter(y => !y.r.pair && C.R.app && advPrePet(advKey(y.r.name), C.R.app));
+    const unr = C.res.unranked || [];
+    const st = y => { const v = advStatusOfRow(x.ev.id, y.r, y.d); return v ? v[0] : ''; };
+    return `<h2>${esc(evName(x.ev))} → ${esc(C.next ? evName(C.next) : '')}</h2>
+      <div class="sub">Sheet ${esc(C.res.file)}. ${ok ? 'Confirmed ' + esc(new Date(ok.at).toLocaleString()) : '<b>Not confirmed</b>'}. ${adv.length} advancing, ${dec.length} declined, ${rep.length} replacement${rep.length === 1 ? '' : 's'} used.</div>
+      <table><thead><tr><th>Place</th><th>Diver</th><th>Club</th><th>Total</th><th>Why</th><th>Status</th></tr></thead><tbody>
+      ${adv.concat(dec).map(y => `<tr><td>${y.r.exh ? 'E' : y.r.place}</td><td>${esc(y.r.name)}</td><td>${esc(y.r.club)}</td><td>${y.r.total.toFixed(2)}</td><td>${esc(y.d.why)}</td><td>${esc(st(y))}</td></tr>`).join('')}
+      </tbody></table>
+      ${pet.length ? `<div class="sub">Marked by staff as pre-meet petitions: ${pet.map(y => esc(y.r.name)).join(', ')}.</div>` : ''}
+      ${exh.length ? `<div class="sub">Exhibition rows ruled by staff: ${exh.map(y => esc(y.r.name) + (y.d.kind === 'exh' ? ' (kept as exhibition)' : ' (ranked)')).join(', ')}.</div>` : ''}
+      ${unr.length ? `<div class="sub">Not ranked on the sheet: ${unr.map(u => esc(u.name) + ' (' + esc(u.mark) + ')').join(', ')}.</div>` : ''}`;
+  }).join('');
+  advOpenPage('Advancement summary', (body || '<p>No results loaded yet.</p>') + '<p class="sub"><button onclick="window.print()">Print</button></p>');
+}
 // ── EVENTS THAT FEED ANOTHER ROUND ────────────────────────────────────
 function advAllEvents() {
   const out = [];
@@ -1035,7 +1061,7 @@ function advTracker() {
 function advTrackerHTML() {
   const T = advTracker(); if (!T.length) return '';
   const lbl = ev => `${ev.style === 'Synchronized' ? 'Synchro ' : ''}${ev.gender} ${ev.apparatus} ${ev.round.toLowerCase()}`;
-  return `<div class="adv-trk"><div class="adv-trk-h"><div class="adv-sh">Where each confirmed list stands</div><div class="adv-btns" style="margin:0"><button class="chip" onclick="advCoachSheet()">Coach call sheet</button><button class="chip" onclick="advDeckView()">Deck view (phone)</button></div></div>
+  return `<div class="adv-trk"><div class="adv-trk-h"><div class="adv-sh">Where each confirmed list stands</div><div class="adv-btns" style="margin:0"><button class="chip" onclick="advCoachSheet()">Coach call sheet</button><button class="chip" onclick="advDeckView()">Deck view (phone)</button><button class="chip" onclick="advSummary()">Meet summary</button></div></div>
     <table class="adv-tbl"><thead><tr><th>Event</th><th>Going</th><th>Accepted</th><th>Not attending</th><th>Entered on DiveMeets</th><th>Still to hear from</th><th>Accepted, not yet entered</th></tr></thead><tbody>
     ${T.map(t => `<tr class="adv-trk-r" onclick="UI.advEv='${t.ev.id}';UI.advMsg=null;render()" title="Open this event">
       <td><b>${esc(lbl(t.ev))}</b></td><td>${t.going}</td><td>${t.acc}</td>
