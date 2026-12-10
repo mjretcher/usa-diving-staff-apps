@@ -667,10 +667,12 @@ function advDecide(rows, R, look) {
     out[i] = d;
     // Declared not attending: off the list and not counted, so the next
     // eligible diver moves up (as the Junior Results Audit does).
-    const declined = !!(look.declined && look.declined(r));
+    const decRec = look.declined ? look.declined(r) : null;
+    const declined = !!decRec;
+    const decWhy = 'Declared not attending' + (decRec && decRec.why ? ': ' + decRec.why : '');
     const exhRule = r.exh && look.exh ? look.exh(r) : null; // 'rank' | 'exh' | null
     if (exhRule === 'exh') { d.kind = 'exh'; d.why = 'Exhibition only (staff decision): not ranked'; continue; }
-    if (declined && pre) { d.kind = 'declined'; d.why = 'Declared not attending'; continue; }
+    if (declined && pre) { d.kind = 'declined'; d.why = decWhy; continue; }
     if (pre) {
       d.kind = 'pre';
       d.why = `Already qualified (${pre.sec}); does not take a spot`;
@@ -686,7 +688,7 @@ function advDecide(rows, R, look) {
     // into a top-N position they did not earn. CCE ruling (f), Dec 2026:
     // foreign divers are never moved into a qualifying position as a
     // replacement; they advance only on their actual placement.
-    if (declined) { d.kind = 'declined'; d.why = 'Declared not attending'; continue; }
+    if (declined) { d.kind = 'declined'; d.why = decWhy; continue; }
     const jrNoDD = !R.q && R.capJr && jr && ddLow;
     const nonDisp = st !== 'us' || jrNoDD;
     if (!nonDisp) {
@@ -725,7 +727,7 @@ function advCompute(evId) {
   const outs = ((advRead().out || {})[evId]) || {};
   const exhs = ((advRead().exh || {})[evId]) || {};
   look.exh = r => exhs[advRowKey(r)] || null;
-  const D = advDecide(res.rows, R, Object.assign({ declined: r => !!outs[advRowKey(r)] }, look));
+  const D = advDecide(res.rows, R, Object.assign({ declined: r => outs[advRowKey(r)] || null }, look));
   // Who is in only because someone ahead declined: compare with no declines.
   if (Object.keys(outs).length) {
     const base = advDecide(res.rows, R, look);
@@ -811,6 +813,36 @@ function advDecline(evId, rowKey, on) {
     if (on) a.out[evId][rowKey] = { at: new Date().toISOString() };
     else delete a.out[evId][rowKey];
   });
+}
+function advSetDeclineWhy(evId, rowKey, why) {
+  advSave(a => { const o = ((a.out || {})[evId] || {})[rowKey]; if (o) { if (String(why || '').trim()) o.why = String(why).trim(); else delete o.why; } });
+}
+// Where every confirmed list stands: who is going, who answered, who is
+// entered on DiveMeets, and who still needs a call.
+function advTracker() {
+  const A = advRead();
+  return advAllEvents().filter(x => (A.ok || {})[x.ev.id] && (A.res || {})[x.ev.id]).map(x => {
+    const C = advCompute(x.ev.id); if (!C) return null;
+    const H = advHandoff(x.ev.id);
+    const declined = C.res.rows.filter((r, i) => C.D.rows[i].kind === 'declined').map(r => r.name);
+    const acc = H.filter(h => h.acc.yes), ent = H.filter(h => h.acc.entered || h.already);
+    const waiting = H.filter(h => !h.acc.yes).map(h => h.name + (h.repl ? ' (replacement)' : ''));
+    const notEntered = H.filter(h => h.acc.yes && !(h.acc.entered || h.already)).map(h => h.name);
+    return { ev: x.ev, next: C.next, going: H.length, acc: acc.length, declined, ent: ent.length, waiting, notEntered };
+  }).filter(Boolean);
+}
+function advTrackerHTML() {
+  const T = advTracker(); if (!T.length) return '';
+  const lbl = ev => `${ev.style === 'Synchronized' ? 'Synchro ' : ''}${ev.gender} ${ev.apparatus} ${ev.round.toLowerCase()}`;
+  return `<div class="adv-trk"><div class="adv-sh">Where each confirmed list stands</div>
+    <table class="adv-tbl"><thead><tr><th>Event</th><th>Going</th><th>Accepted</th><th>Not attending</th><th>Entered on DiveMeets</th><th>Still to hear from</th><th>Accepted, not yet entered</th></tr></thead><tbody>
+    ${T.map(t => `<tr class="adv-trk-r" onclick="UI.advEv='${t.ev.id}';UI.advMsg=null;render()" title="Open this event">
+      <td><b>${esc(lbl(t.ev))}</b></td><td>${t.going}</td><td>${t.acc}</td>
+      <td>${t.declined.length}${t.declined.length ? `<div class="adv-club">${esc(t.declined.join(', '))}</div>` : ''}</td>
+      <td>${t.ent} of ${t.going}</td>
+      <td>${t.waiting.length ? `<span class="adv-need">${t.waiting.length}</span><div class="adv-club">${esc(t.waiting.join(', '))}</div>` : '<span class="adv-acc">none</span>'}</td>
+      <td>${t.notEntered.length ? `<span class="adv-need">${t.notEntered.length}</span><div class="adv-club">${esc(t.notEntered.join(', '))}</div>` : '<span class="adv-acc">none</span>'}</td></tr>`).join('')}
+    </tbody></table></div>`;
 }
 // After a list is confirmed, declines change who goes. What to send out now.
 function advChanges(evId, C) {
@@ -1043,13 +1075,14 @@ function advEventHTML(evId) {
     const petHTML = !pet ? '' : advPrePet(k0, app0)
       ? `<div class="adv-hint">On Approved Petitions; marked as a pre-meet petition. <button class="vol-mini" onclick="advSetPrePet(${esc(JSON.stringify(k0))},'${app0}',false)">Undo</button></div>`
       : `<div class="adv-hint">On Approved Petitions, so counted as earning a spot here (added after the qualifier). <button class="vol-mini" title="Only if this athlete was petitioned in before the qualifier: then they don't take a spot" onclick="advSetPrePet(${esc(JSON.stringify(k0))},'${app0}',true)">It was a pre-meet petition</button></div>`;
+    const decHTML = d.kind !== 'declined' ? '' : `<div style="margin-top:3px"><input class="vol-in adv-why" placeholder="Reason (optional), e.g. injured, not travelling" value="${esc((((advRead().out || {})[evId] || {})[rk] || {}).why || '')}" onchange="advSetDeclineWhy('${evId}',${esc(JSON.stringify(rk))},this.value)"/></div>`;
     const exhV = r.exh ? (((advRead().exh || {})[evId]) || {})[rk] : null;
     const exhHTML = !r.exh || ok ? '' : exhV
       ? `<div class="adv-hint">${exhV === 'rank' ? 'E on the sheet; ranked by staff decision.' : ''} <button class="vol-mini" onclick="advSetExh('${evId}',${esc(JSON.stringify(rk))},null)">Undo</button></div>`
       : `<div class="adv-btns" style="margin-top:3px"><button class="vol-mini" onclick="advSetExh('${evId}',${esc(JSON.stringify(rk))},'rank')">Rank it</button><button class="vol-mini" onclick="advSetExh('${evId}',${esc(JSON.stringify(rk))},'exh')">Keep as exhibition</button></div>`;
     const cls = d.adv ? (d.repl ? 'in repl' : 'in') : d.kind === 'pre' ? 'pre' : d.kind === 'tie' ? 'tie' : 'outr';
     return `<tr class="adv-r ${cls}"><td>${r.exh ? 'E' : r.place}</td><td><b>${esc(r.name)}</b><div class="adv-club">${esc(r.club)}</div></td><td>${r.dd.toFixed(1)}</td><td>${r.total.toFixed(2)}</td><td>${sel}${d.jr ? `<div style="margin-top:3px"><span class="adv-tag" style="white-space:nowrap">${advAgeOf(advKey(r.name)) != null ? 'AQUA ' + advAgeOf(advKey(r.name)) + (advAgeRec(advKey(r.name)).src === 'csv' ? '?' : '') : 'Jr HPS'}</span></div>` : ''}</td>
-      <td><span class="adv-res">${d.adv ? (acc.yes ? 'Accepted' : d.repl ? 'Invited' : 'Advances') : d.kind === 'pre' ? 'Already in' : d.kind === 'tie' ? 'Tie' : d.kind === 'declined' ? 'Not attending' : d.kind === 'exh' ? 'Exhibition' : 'Out'}</span> ${advBubble(d)} ${esc(d.why)}${d.warn ? `<div class="adv-warn">${esc(d.warn)}</div>` : ''}${exhHTML}${petHTML}</td><td>${outBtn}</td></tr>`;
+      <td><span class="adv-res">${d.adv ? (acc.yes ? 'Accepted' : d.repl ? 'Invited' : 'Advances') : d.kind === 'pre' ? 'Already in' : d.kind === 'tie' ? 'Tie' : d.kind === 'declined' ? 'Not attending' : d.kind === 'exh' ? 'Exhibition' : 'Out'}</span> ${advBubble(d)} ${esc(d.why)}${d.warn ? `<div class="adv-warn">${esc(d.warn)}</div>` : ''}${decHTML}${exhHTML}${petHTML}</td><td>${outBtn}</td></tr>`;
   }).join('');
   const R = C.R;
   const rule = R.q ? `Top ${R.n}${R.score != null ? ` or a score of ${R.score}` : ''}; prequalified divers skipped; internationals do not displace a U.S. diver.`
@@ -1084,7 +1117,7 @@ function renderAdvModal() {
   const body = !fmt()
     ? `<p class="adv-hint">Add a meet Format first. Advancement uses its numbers (top N, qualifying scores, finalists, extras).</p><button class="btn" onclick="openFormat()">Open Format</button>`
     : !evs.length ? `<p class="adv-hint">No qualifier or prelim on this schedule feeds another round yet.</p>`
-    : `${setup}${msg}<div class="ann-dz adv-dz adv-dzall ${ready ? 'big' : ''}" ondragover="annDragOver(event)" ondragleave="annDragLeave(event)" ondrop="advDropMany(event)"><div class="adv-dzt"><b>${UI.advBusy ? 'Reading…' : 'Drop DiveMeets results PDFs here'}</b><div class="adv-hint">One or many at once; each goes to its event. DiveMeets CSV reports and setup files can be dropped here too.</div></div><div class="adv-dzb"><button class="chip" onclick="this.nextElementSibling.click()">Choose files…</button><input type="file" accept="application/pdf,.pdf,.csv,.json,.html,.htm" multiple style="display:none" onchange="advDropAny(this.files);this.value=''"/></div></div><div class="adv-evs">${group('Qualifier', 'Qualifier \u2192 prelim')}${group('Prelim', 'Prelim \u2192 final')}</div>${advEventHTML(UI.advEv)}`;
+    : `${setup}${msg}<div class="ann-dz adv-dz adv-dzall ${ready ? 'big' : ''}" ondragover="annDragOver(event)" ondragleave="annDragLeave(event)" ondrop="advDropMany(event)"><div class="adv-dzt"><b>${UI.advBusy ? 'Reading…' : 'Drop DiveMeets results PDFs here'}</b><div class="adv-hint">One or many at once; each goes to its event. DiveMeets CSV reports and setup files can be dropped here too.</div></div><div class="adv-dzb"><button class="chip" onclick="this.nextElementSibling.click()">Choose files…</button><input type="file" accept="application/pdf,.pdf,.csv,.json,.html,.htm" multiple style="display:none" onchange="advDropAny(this.files);this.value=''"/></div></div>${advTrackerHTML()}<div class="adv-evs">${group('Qualifier', 'Qualifier \u2192 prelim')}${group('Prelim', 'Prelim \u2192 final')}</div>${advEventHTML(UI.advEv)}`;
   return `<div class="modal modal-xl adv-modal" onclick="event.stopPropagation()">
     <div class="modal-hd"><div><span class="modal-title">Advancement</span><div class="adv-hint">Drop the official results; get who advances under the meet's rules, with a reason for every name. A person confirms each list.</div></div>
       <button class="modal-close" aria-label="Close" onclick="UI.modal=null;render()">×</button></div>
