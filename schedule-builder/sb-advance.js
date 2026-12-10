@@ -510,10 +510,11 @@ function advBundle() {
   const A = advRead();
   const byId = id => { const ev = advFindEvent(id); return ev ? advEvDesc(ev) : null; };
   const res = Object.entries(A.res || {}).map(([id, r]) => ({ ev: byId(id), r })).filter(x => x.ev);
-  const out = Object.entries(A.out || {}).map(([id, o]) => ({ ev: byId(id), o })).filter(x => x.ev && Object.keys(x.o).length);
+  const per = m => Object.entries(m || {}).map(([id, o]) => ({ ev: byId(id), o })).filter(x => x.ev && Object.keys(x.o).length);
+  const out = per(A.out);
   const B = { kind: 'usad-advancement-setup', v: 1, meet: (S.meet && S.meet.name) || '', saved: new Date().toISOString(),
     list: A.list || null, status: A.status || {}, intlAt: A.intlAt || null, intlNames: A.intlNames || null,
-    ages: A.ages || {}, agesAt: A.agesAt || null, reg: A.reg || {}, res, out, notice: A.notice || null };
+    ages: A.ages || {}, agesAt: A.agesAt || null, reg: A.reg || {}, res, out, exh: per(A.exh), acc: per(A.acc), prePet: A.prePet || {}, notice: A.notice || null };
   return B;
 }
 function advSaveBundle() {
@@ -541,6 +542,8 @@ async function advLoadBundle(B, fileName) {
     (B.res || []).forEach(x => { const ev = advEvByDesc(x.ev); if (!ev) { miss.push(`${x.ev.gender} ${x.ev.apparatus} ${x.ev.round}`); return; } if (!a.res[ev.id]) { a.res[ev.id] = x.r; nRes++; } });
     (B.out || []).forEach(x => { const ev = advEvByDesc(x.ev); if (!ev) return; a.out = a.out || {}; a.out[ev.id] = Object.assign({}, x.o, a.out[ev.id] || {}); nOut += Object.keys(x.o).length; });
     if (B.notice && !a.notice) a.notice = B.notice;
+    ['exh', 'acc'].forEach(f => (B[f] || []).forEach(x => { const ev = advEvByDesc(x.ev); if (!ev) return; a[f] = a[f] || {}; a[f][ev.id] = Object.assign({}, x.o, a[f][ev.id] || {}); }));
+    a.prePet = Object.assign({}, B.prePet || {}, a.prePet || {});
   });
   if (nRes) lines.push(`Results for ${nRes} event${nRes === 1 ? '' : 's'}.`);
   if (nOut) lines.push(`${nOut} declared not attending.`);
@@ -774,6 +777,14 @@ function advFieldHTML(evId) {
 function advSetExh(evId, rowKey, v) {
   advSave(a => { a.exh = a.exh || {}; a.exh[evId] = a.exh[evId] || {}; if (v) a.exh[evId][rowKey] = v; else delete a.exh[evId][rowKey]; });
 }
+// The athlete's answer and the DiveMeets entry, per event and row:
+// S.advance.acc[evId][rowKey] = { yes: time accepted, entered: time entered on DiveMeets }.
+function advAcc(evId, rk) { return (((advRead().acc || {})[evId]) || {})[rk] || {}; }
+function advSetAcc(evId, rk, field, on) {
+  advSave(a => { a.acc = a.acc || {}; a.acc[evId] = a.acc[evId] || {}; const x = a.acc[evId][rk] = a.acc[evId][rk] || {};
+    if (on) x[field] = new Date().toISOString(); else delete x[field];
+    if (!Object.keys(x).length) delete a.acc[evId][rk]; });
+}
 function advRowKey(r) { return (r.names || [r.name]).map(advKey).join('+'); }
 function advDecline(evId, rowKey, on) {
   advSave(a => {
@@ -859,7 +870,7 @@ function advHandoff(evId) {
     const k = advKey(n), g = reg[k] || {};
     const already = (g.events || []).includes(nextLbl);
     return { name: n, first: g.first || n.split(' ')[0], last: g.last || '', dm: g.dm || '', team: g.team || x.r.club, coach: g.coach || '',
-      event: nextLbl, already, repl: !!x.d.repl, tag: advTag(x.d), why: x.d.why };
+      rk: advRowKey(x.r), acc: advAcc(evId, advRowKey(x.r)), event: nextLbl, already, repl: !!x.d.repl, tag: advTag(x.d), why: x.d.why };
   }));
 }
 function advCopy(text, what) {
@@ -881,11 +892,13 @@ function advHandoffHTML(evId) {
     ${advFieldHTML(evId)}
     <div class="adv-sh">Enter them on DiveMeets</div>
     <div class="adv-hint">For each: type the DiveMeets ID, pick <b>${esc(H[0].event)}</b>, confirm. ${missing ? `<span class="adv-need">${missing} without a DiveMeets ID: drop the Event CSV in step 3.</span>` : ''}</div>
-    <table class="adv-tbl"><thead><tr><th>DiveMeets ID</th><th>Diver</th><th>Event</th><th>Coach</th></tr></thead><tbody>
+    <table class="adv-tbl"><thead><tr><th>DiveMeets ID</th><th>Diver</th><th>Event</th><th>Coach</th><th>Accepted</th><th>Entered on DiveMeets</th></tr></thead><tbody>
     ${H.map((h, i) => `<tr><td>${h.dm ? `<button class="chip" title="Copy" onclick="advCopy('${esc(h.dm)}','ID')">${esc(h.dm)}</button>` : '<span class="adv-need">none</span>'}</td>
       <td><b>${esc(h.name)}</b> ${h.tag ? `<span class="adv-bub ${h.repl ? 'repl' : ''}" title="${esc(h.why)}">${esc(h.tag)}</span>` : ''}<div class="adv-club">${esc(h.team)}</div></td>
       <td>${esc(h.event)}${h.already ? '<div class="adv-hint">already entered</div>' : ''}</td>
-      <td>${esc(h.coach)}</td></tr>`).join('')}
+      <td>${esc(h.coach)}</td>
+      <td><input type="checkbox" ${h.acc.yes ? 'checked' : ''} onchange="advSetAcc('${evId}',${esc(JSON.stringify(h.rk))},'yes',this.checked)"/></td>
+      <td><input type="checkbox" ${h.acc.entered || h.already ? 'checked' : ''} ${h.already ? 'disabled title="Already entered in that event on the DiveMeets report"' : ''} onchange="advSetAcc('${evId}',${esc(JSON.stringify(h.rk))},'entered',this.checked)"/></td></tr>`).join('')}
     </tbody></table>
     <div class="adv-btns"><button class="chip" onclick="advCopy(${esc(JSON.stringify(H.map(h => h.dm).filter(Boolean).join('\n')))},'IDs')">Copy all IDs</button><button class="chip" onclick="advCopy(advNotice('${evId}'),'Group-chat post')" title="The coaches' group-chat post with the results lines filled in">Copy group-chat post</button><button class="chip" onclick="advHandoffCsv('${evId}')">Download list (CSV)</button></div>
     <details class="adv-redrop"><summary>Group-chat post wording</summary>
@@ -995,7 +1008,12 @@ function advEventHTML(evId) {
     const sel = key ? `<select class="adv-st" onchange="advSetStatus('${key}',this.value)" ${ok ? 'disabled' : ''}>${Object.entries(ADV_ST_L).map(([k, l]) => `<option value="${k}" ${d.st === k ? 'selected' : ''}>${l}</option>`).join('')}</select>` : esc(ADV_ST_L[d.st]);
     const rk = advRowKey(r);
     const canOut = d.adv || d.kind === 'declined' || d.kind === 'tie';
-    const outBtn = canOut ? `<button class="vol-mini" title="${d.kind === 'declined' ? 'Undo: attending after all' : 'Declares not attending: the next eligible diver moves up'}" onclick="advDecline('${evId}',${esc(JSON.stringify(rk))},${d.kind === 'declined' ? 'false' : 'true'})">${d.kind === 'declined' ? 'Undo' : 'Not attending'}</button>` : '';
+    const acc = advAcc(evId, rk);
+    const accBtn = d.adv ? (acc.yes
+      ? `<span class="adv-acc">Accepted ✓</span> <button class="vol-mini" title="Undo accepted" onclick="advSetAcc('${evId}',${esc(JSON.stringify(rk))},'yes',false)">Undo</button>`
+      : `<button class="vol-mini adv-yes" title="The athlete accepted the spot" onclick="advSetAcc('${evId}',${esc(JSON.stringify(rk))},'yes',true)">Accepted</button>`) : '';
+    const outBtn0 = canOut && !acc.yes ? `<button class="vol-mini" title="${d.kind === 'declined' ? 'Undo: attending after all' : 'Declares not attending: the next eligible diver moves up'}" onclick="advDecline('${evId}',${esc(JSON.stringify(rk))},${d.kind === 'declined' ? 'false' : 'true'})">${d.kind === 'declined' ? 'Undo' : 'Not attending'}</button>` : '';
+    const outBtn = `<div class="adv-act">${accBtn}${outBtn0}</div>`;
     // Petition listing: say so, and let staff mark a real pre-meet petition.
     const C0 = C, app0 = C0 && C0.R.app, k0 = advKey(r.name);
     const pet = C0 && C0.R.q && !r.pair && app0 && advPetitionListed(k0, app0) && d.st === 'us';
@@ -1008,7 +1026,7 @@ function advEventHTML(evId) {
       : `<div class="adv-btns" style="margin-top:3px"><button class="vol-mini" onclick="advSetExh('${evId}',${esc(JSON.stringify(rk))},'rank')">Rank it</button><button class="vol-mini" onclick="advSetExh('${evId}',${esc(JSON.stringify(rk))},'exh')">Keep as exhibition</button></div>`;
     const cls = d.adv ? (d.repl ? 'in repl' : 'in') : d.kind === 'pre' ? 'pre' : d.kind === 'tie' ? 'tie' : 'outr';
     return `<tr class="adv-r ${cls}"><td>${r.exh ? 'E' : r.place}</td><td><b>${esc(r.name)}</b><div class="adv-club">${esc(r.club)}</div></td><td>${r.dd.toFixed(1)}</td><td>${r.total.toFixed(2)}</td><td>${sel}${d.jr ? `<div style="margin-top:3px"><span class="adv-tag" style="white-space:nowrap">${advAgeOf(advKey(r.name)) != null ? 'AQUA ' + advAgeOf(advKey(r.name)) + (advAgeRec(advKey(r.name)).src === 'csv' ? '?' : '') : 'Jr HPS'}</span></div>` : ''}</td>
-      <td><span class="adv-res">${d.adv ? (d.repl ? 'Invited' : 'Advances') : d.kind === 'pre' ? 'Already in' : d.kind === 'tie' ? 'Tie' : d.kind === 'declined' ? 'Not attending' : d.kind === 'exh' ? 'Exhibition' : 'Out'}</span> ${advBubble(d)} ${esc(d.why)}${d.warn ? `<div class="adv-warn">${esc(d.warn)}</div>` : ''}${exhHTML}${petHTML}</td><td>${outBtn}</td></tr>`;
+      <td><span class="adv-res">${d.adv ? (acc.yes ? 'Accepted' : d.repl ? 'Invited' : 'Advances') : d.kind === 'pre' ? 'Already in' : d.kind === 'tie' ? 'Tie' : d.kind === 'declined' ? 'Not attending' : d.kind === 'exh' ? 'Exhibition' : 'Out'}</span> ${advBubble(d)} ${esc(d.why)}${d.warn ? `<div class="adv-warn">${esc(d.warn)}</div>` : ''}${exhHTML}${petHTML}</td><td>${outBtn}</td></tr>`;
   }).join('');
   const R = C.R;
   const rule = R.q ? `Top ${R.n}${R.score != null ? ` or a score of ${R.score}` : ''}; prequalified divers skipped; internationals do not displace a U.S. diver.`
