@@ -156,15 +156,25 @@ function advParseList(text) {
 function advHtmlToTsv(html) {
   const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
   const out = [], seen = new Set();
+  // DiveMeets lays the list out as Bootstrap grid rows (div.row), not a
+  // table, with a hidden "compressed" copy of every cell for phones. A row is
+  // a <tr> or a div.row; its cells are its visible child cells.
+  const hidden = el => /compressedsize/.test(el.className || '') || /display:\s*none/i.test(el.getAttribute('style') || '');
+  const rowOf = el => el && el.closest('tr, div.row');
   const walk = doc.createTreeWalker(doc.body || doc.documentElement, NodeFilter.SHOW_TEXT);
   let n;
   while ((n = walk.nextNode())) {
-    const tr = n.parentElement && n.parentElement.closest('tr');
-    if (tr) {
-      if (seen.has(tr)) continue;
-      seen.add(tr);
-      out.push(Array.from(tr.children).filter(c => /^(td|th)$/i.test(c.tagName)).map(c => c.textContent.replace(/\s+/g, ' ').trim()).join('\t'));
+    const el = n.parentElement;
+    if (el && el.closest('script, style, noscript, .modal')) continue;
+    const row = rowOf(el);
+    if (row) {
+      if (seen.has(row)) continue;
+      seen.add(row);
+      const cells = Array.from(row.children).filter(c => /^(td|th|div)$/i.test(c.tagName) && !hidden(c));
+      const line = cells.map(c => c.textContent.replace(/\s+/g, ' ').trim()).join('\t');
+      if (line.replace(/\t/g, '').trim()) out.push(line);
     } else {
+      if (el && el.closest('[style*="display: none"], [style*="display:none"]')) continue;
       const t = n.textContent.replace(/\s+/g, ' ').trim();
       if (t) out.push(t);
     }
@@ -173,7 +183,7 @@ function advHtmlToTsv(html) {
 }
 function advListPaste(e) {
   const html = e.clipboardData && e.clipboardData.getData('text/html');
-  if (!html || !/<tr[\s>]/i.test(html)) return; // plain text paste: leave it
+  if (!html || !/<tr[\s>]|class="[^"]*\brow\b/i.test(html)) return; // plain text paste: leave it
   e.preventDefault();
   advLoadList(advHtmlToTsv(html));
 }
@@ -907,6 +917,20 @@ function openAdvancement(evId) {
   UI.advMsg = null;
   render();
 }
+// Once the setup is in, it shrinks to one line: the meet's job from here on
+// is dropping results, so the events and their lists get the room.
+function advSetupStripHTML() {
+  const A = advRead(), L = A.list;
+  const nIntl = Object.values(A.status || {}).filter(v => v !== 'us').length;
+  const counting = (L.sections || []).filter(x => x.counts).length;
+  return `<div class="adv-strip">
+    <span class="adv-strip-t">Setup</span>
+    <span><b>${L.athletes.length}</b> on the qualified list <span class="adv-hint">(${counting} of ${(L.sections || []).length} sections count)</span></span>
+    <span><b>${nIntl}</b> non-U.S. or dual</span>
+    <span>${A.agesAt ? `<b>${Object.keys(A.ages || {}).length}</b> divers with IDs and ages` : '<span class="adv-need">No DiveMeets reports</span>'}</span>
+    <span class="adv-strip-b"><button class="chip" onclick="UI.advSetupOpen=true;render()">Edit setup</button><button class="chip" title="Everything loaded here in one file, for a colleague or next season." onclick="advSaveBundle()">Save setup file</button></span>
+  </div>`;
+}
 function advSetupHTML() {
   const A = advRead(), L = A.list;
   const listLine = L
@@ -982,13 +1006,17 @@ function renderAdvModal() {
   const A = advRead();
   const chip = x => {
     const has = (A.res || {})[x.ev.id], ok = (A.ok || {})[x.ev.id];
-    return `<button class="evf-chip ${UI.advEv === x.ev.id ? 'on' : ''}" onclick="UI.advEv='${x.ev.id}';UI.advMsg=null;render()" title="Feeds ${esc(evName(x.next))}">${esc(evName(x.ev))}${ok ? ' ✓' : has ? ' •' : ''}</button>`;
+    const lbl = `${x.ev.style === 'Synchronized' ? 'Synchro ' : ''}${x.ev.gender} ${x.ev.apparatus}`;
+    return `<button class="evf-chip ${UI.advEv === x.ev.id ? 'on' : ''} ${ok ? 'adv-done' : has ? 'adv-has' : ''}" onclick="UI.advEv='${x.ev.id}';UI.advMsg=null;render()" title="${esc(evName(x.ev))} \u2192 ${esc(evName(x.next))}${ok ? ' (confirmed)' : has ? ' (results loaded)' : ''}">${esc(lbl)}${ok ? ' ✓' : has ? ' •' : ''}</button>`;
   };
+  const group = (round, label) => { const g = evs.filter(x => x.ev.round === round); return g.length ? `<div class="adv-evrow"><span class="adv-evlbl">${label}</span>${g.map(chip).join('')}</div>` : ''; };
+  const ready = !!(A.list && A.intlAt);
+  const setup = ready && !UI.advSetupOpen ? advSetupStripHTML() : advSetupHTML() + (ready ? `<div class="adv-btns" style="justify-content:flex-end;margin-top:-4px"><button class="chip" onclick="UI.advSetupOpen=false;render()">Done with setup</button></div>` : '');
   const msg = UI.advMsg ? `<div class="hours-note ${UI.advMsg.bad ? 'bad' : ''}">${UI.advMsg.lines.map(esc).join('<br>')}</div>` : '';
   const body = !fmt()
     ? `<p class="adv-hint">Add a meet Format first. Advancement uses its numbers (top N, qualifying scores, finalists, extras).</p><button class="btn" onclick="openFormat()">Open Format</button>`
     : !evs.length ? `<p class="adv-hint">No qualifier or prelim on this schedule feeds another round yet.</p>`
-    : `${advSetupHTML()}${msg}<div class="ann-dz adv-dz adv-dzall" ondragover="annDragOver(event)" ondragleave="annDragLeave(event)" ondrop="advDropMany(event)"><div class="adv-dzt"><b>${UI.advBusy ? 'Reading…' : 'Drop DiveMeets results PDFs, CSV reports or a setup file here'}</b><div class="adv-hint">Any number at once; each goes where it belongs.</div></div><div class="adv-dzb"><button class="chip" onclick="this.nextElementSibling.click()">Choose files…</button><input type="file" accept="application/pdf,.pdf,.csv,.json,.html,.htm" multiple style="display:none" onchange="advDropAny(this.files);this.value=''"/><button class="chip" title="Everything loaded here in one file, for a colleague or next season." onclick="advSaveBundle()">Save setup file</button></div></div><div class="chiprow adv-evs">${evs.map(chip).join('')}</div>${advEventHTML(UI.advEv)}`;
+    : `${setup}${msg}<div class="ann-dz adv-dz adv-dzall ${ready ? 'big' : ''}" ondragover="annDragOver(event)" ondragleave="annDragLeave(event)" ondrop="advDropMany(event)"><div class="adv-dzt"><b>${UI.advBusy ? 'Reading…' : 'Drop DiveMeets results PDFs here'}</b><div class="adv-hint">One or many at once; each goes to its event. DiveMeets CSV reports and setup files can be dropped here too.</div></div><div class="adv-dzb"><button class="chip" onclick="this.nextElementSibling.click()">Choose files…</button><input type="file" accept="application/pdf,.pdf,.csv,.json,.html,.htm" multiple style="display:none" onchange="advDropAny(this.files);this.value=''"/></div></div><div class="adv-evs">${group('Qualifier', 'Qualifier \u2192 prelim')}${group('Prelim', 'Prelim \u2192 final')}</div>${advEventHTML(UI.advEv)}`;
   return `<div class="modal modal-xl adv-modal" onclick="event.stopPropagation()">
     <div class="modal-hd"><div><span class="modal-title">Advancement</span><div class="adv-hint">Drop the official results; get who advances under the meet's rules, with a reason for every name. A person confirms each list.</div></div>
       <button class="modal-close" aria-label="Close" onclick="UI.modal=null;render()">×</button></div>
