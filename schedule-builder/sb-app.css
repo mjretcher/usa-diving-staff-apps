@@ -2417,3 +2417,5 @@ html[data-theme="deck"] .vol-box.bad{background:rgba(227,25,55,.12);border-color
 .adv-r.repl .adv-res{color:#1f5fbf}
 .adv-r.outr .vol-mini{opacity:.8}
 .adv-chg{background:#e7f1fb;border-color:#b6d0ee;color:#123d73}
+.adv-dzall{padding:10px;display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap}
+.adv-hand{border:1px solid var(--bd);border-radius:8px;padding:10px 12px;margin-top:10px;background:var(--surf)}

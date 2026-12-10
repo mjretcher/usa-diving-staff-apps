@@ -216,19 +216,57 @@ async function advAquaAges(entries) {
   });
   return out;
 }
+// Contact details are kept for this browser session only, never saved into
+// the schedule: re-drop the CSVs after a reload.
+let ADV_CONTACT = { coach: {}, diver: {} };
+function advCsvRows(text) {
+  const rows = String(text || '').replace(/^﻿/, '').replace(/\r/g, '').split('\n').filter(l => l.trim()).map(l => l.split(',').map(x => x.trim()));
+  return { head: (rows[0] || []).map(h => h.toLowerCase()), rows: rows.slice(1) };
+}
 async function advLoadAges(fileList) {
   const files = Array.from(fileList || []).filter(f => /\.csv$/i.test(f.name));
-  if (!files.length) { toast('Drop the DiveMeets Event CSV report.'); return; }
-  const ages = {};
+  if (!files.length) { toast('Drop the DiveMeets CSV reports.'); return; }
+  const ages = {}, reg = {}, msgs = [];
+  let nCoach = 0, nDiverMail = 0;
   for (const f of files) {
-    const a = advParseEntryCsv(await f.text());
-    if (!a) { UI.advMsg = { bad: true, lines: [`${f.name}: no Diver Last / Diver First / Age columns. Use the DiveMeets EventCSV report.`] }; render(); return; }
-    Object.assign(ages, a);
+    const text = await f.text();
+    const { head, rows } = advCsvRows(text);
+    const col = n => head.indexOf(n);
+    if (col('diver last') >= 0 && col('age') >= 0) {
+      // EventCSV / Diver Coach of Record report.
+      const a = advParseEntryCsv(text) || {};
+      Object.assign(ages, a);
+      const iD = col('dm id#'), iL = col('diver last'), iF = col('diver first'), iT = col('team'), iCL = col('coach last'), iCF = col('coach first'), iE = col('event');
+      rows.forEach(c => {
+        const k = advKey(c[iL] + ', ' + c[iF]);
+        const r = reg[k] || (reg[k] = { dm: c[iD] || '', first: c[iF] || '', last: c[iL] || '', team: c[iT] || '', coach: [c[iCF], c[iCL]].filter(Boolean).join(' '), events: [] });
+        if (iE >= 0 && c[iE] && !r.events.includes(c[iE])) r.events.push(c[iE]);
+      });
+      // A diver email column, if the report has one.
+      const iM = head.findIndex(h => /email/.test(h) && !/coach/.test(h));
+      if (iM >= 0) rows.forEach(c => { if (c[iM]) { ADV_CONTACT.diver[advKey(c[iL] + ', ' + c[iF])] = c[iM]; nDiverMail++; } });
+      msgs.push(`${f.name}: ${rows.length} entries.`);
+    } else if (col('last') >= 0 && col('first') >= 0 && col('email') >= 0) {
+      const iL = col('last'), iF = col('first'), iM = col('email');
+      const isCoach = /coach/i.test(f.name) || (col('start') >= 0 && col('end') >= 0);
+      rows.forEach(c => {
+        if (!c[iM]) return;
+        const k = advKey(c[iL] + ', ' + c[iF]);
+        if (isCoach) { ADV_CONTACT.coach[k] = c[iM]; nCoach++; } else { ADV_CONTACT.diver[k] = c[iM]; nDiverMail++; }
+      });
+      msgs.push(`${f.name}: ${isCoach ? 'coach' : 'diver'} emails for this session.`);
+    } else {
+      UI.advMsg = { bad: true, lines: [`${f.name}: not a DiveMeets report this panel knows (Event CSV, Diver Coach of Record, Registered Coaches).`] }; render(); return;
+    }
   }
-  const aq = await advAquaAges(ages);
-  const nAq = Object.values(aq).filter(x => x.src === 'aqua').length;
-  advSave(a => { a.ages = Object.assign(a.ages || {}, aq); a.agesAt = new Date().toISOString(); });
-  UI.advMsg = { bad: nAq < Object.keys(aq).length, lines: [`AQUA age from membership for ${nAq} of ${Object.keys(aq).length} divers.` + (nAq < Object.keys(aq).length ? ' The rest use the age on the entry report, which can be a year short; they are marked.' : '')] };
+  let aqMsg = '';
+  if (Object.keys(ages).length) {
+    const aq = await advAquaAges(ages);
+    const nAq = Object.values(aq).filter(x => x.src === 'aqua').length;
+    advSave(a => { a.ages = Object.assign(a.ages || {}, aq); a.agesAt = new Date().toISOString(); a.reg = Object.assign(a.reg || {}, reg); });
+    aqMsg = `AQUA age from membership for ${nAq} of ${Object.keys(aq).length} divers.` + (nAq < Object.keys(aq).length ? ' The rest use the age on the entry report, which can be a year short; they are marked.' : '');
+  }
+  UI.advMsg = { bad: false, lines: msgs.concat(aqMsg ? [aqMsg] : []) };
   render();
 }
 function advAgeRec(key) { const a = (advRead().ages || {})[key]; return a == null ? null : (typeof a === 'number' ? { age: a, src: 'csv' } : a); }
@@ -385,6 +423,32 @@ async function advImport(evId, fileList) {
   UI.advBusy = false;
   render();
 }
+// Several results PDFs at once (straight from the SharePoint folder): each is
+// placed on the one event whose sex, board and synchro agree with its title,
+// the qualifier when the sheet comes from a qualifier meet, else the prelim.
+async function advImportMany(fileList) {
+  const files = Array.from(fileList || []).filter(x => /\.pdf$/i.test(x.name) || x.type === 'application/pdf');
+  if (!files.length) { UI.advMsg = { bad: true, lines: ['Drop DiveMeets Event Results PDFs.'] }; render(); return; }
+  UI.advBusy = true; UI.advMsg = null; render();
+  const log = [];
+  for (const f of files) {
+    try {
+      const p = advParseResults(await annPdfSheetLines(f));
+      if (p.problems.length || !p.rows.length) { log.push(`${f.name}: not loaded. ${p.problems[0] || 'No divers were read.'}`); continue; }
+      const want = /qualifier/i.test(p.meet) ? 'Qualifier' : 'Prelim';
+      const hits = advAllEvents().map(x => x.ev).filter(ev => !advSheetFits(p.titleMeta, ev) && ev.round === want);
+      if (hits.length !== 1) { log.push(`${f.name}: "${p.title}" ${hits.length ? 'fits ' + hits.length + ' events' : 'fits no ' + want.toLowerCase()} here. Drop it on its event below.`); continue; }
+      const ev = hits[0];
+      advSave(a => { a.res[ev.id] = { file: f.name, meet: p.meet, title: p.title, at: new Date().toISOString(), rows: p.rows }; delete a.ok[ev.id]; });
+      log.push(`${f.name}: ${p.rows.length} read onto ${evName(ev)}.`);
+      UI.advEv = ev.id;
+    } catch (e) { log.push(`${f.name}: ${e.message || 'could not be read'}`); }
+  }
+  UI.advBusy = false;
+  UI.advMsg = { bad: log.some(l => /not loaded|fits/.test(l)), lines: log };
+  render();
+}
+function advDropMany(e) { e.preventDefault(); e.stopPropagation(); try { e.currentTarget.classList.remove('ann-dz-over'); } catch (x) { } advImportMany(e.dataTransfer && e.dataTransfer.files); }
 function advDrop(e, evId) { e.preventDefault(); e.stopPropagation(); try { e.currentTarget.classList.remove('ann-dz-over'); } catch (x) { } advImport(evId, e.dataTransfer && e.dataTransfer.files); }
 function advPick(input, evId) { advImport(evId, input.files); input.value = ''; }
 
@@ -555,6 +619,79 @@ function advChanges(evId, C) {
   const now = C.res.rows.filter((r, i) => C.D.rows[i].adv).map(r => r.name);
   return { invite: now.filter(n => !ok.names.includes(n)), withdrawn: ok.names.filter(n => !now.includes(n)) };
 }
+// ── AFTER CONFIRMATION: DIVEMEETS STEP AND INVITATIONS ────────────────
+// DiveMeets names the next event like the entry reports do:
+// "Senior Women Platform - Prelim", "Synchronized Men 3m - Prelim".
+function advDmEventLabel(ev) {
+  if (!ev) return '';
+  const app = isPlatform(ev.apparatus) ? 'Platform' : advAppOf(ev);
+  const lvl = ev.style === 'Synchronized' ? 'Synchronized' : (/^senior/i.test(ev.level || '') || !ev.level ? 'Senior' : ev.level);
+  return `${lvl} ${ev.gender} ${app} - ${ev.round}`;
+}
+const ADV_MAIL_DEFAULT = {
+  subject: 'Invitation: {event} at {meet}',
+  body: 'Hi {first},\n\nCongratulations! Based on the {from} results you have earned a place in the {event} at {meet}.\n\nPlease confirm your entry on DiveMeets as soon as possible. If you will not be attending, reply to this email so the next eligible athlete can be invited.\n\nCoach {coach} is copied.\n\nUSA Diving'
+};
+function advMail() { return Object.assign({}, ADV_MAIL_DEFAULT, advRead().mail || {}); }
+function advSetMail(k, v) { advSave(a => { a.mail = Object.assign({}, a.mail || {}, { [k]: v }); }); }
+function advFill(t, x) { return String(t).replace(/\{(\w+)\}/g, (m, k) => x[k] != null ? x[k] : m); }
+function advHandoff(evId) {
+  const C = advCompute(evId); if (!C) return [];
+  const A = advRead(), reg = A.reg || {};
+  const nextLbl = advDmEventLabel(C.next);
+  return C.res.rows.map((r, i) => ({ r, d: C.D.rows[i] })).filter(x => x.d.adv).flatMap(x => (x.r.names || [x.r.name]).map(n => {
+    const k = advKey(n), g = reg[k] || {};
+    const ck = g.coach ? advKey(g.coach) : '';
+    const already = (g.events || []).includes(nextLbl);
+    return { name: n, first: g.first || n.split(' ')[0], last: g.last || '', dm: g.dm || '', team: g.team || x.r.club, coach: g.coach || '',
+      coachMail: ADV_CONTACT.coach[ck] || '', diverMail: ADV_CONTACT.diver[k] || '', event: nextLbl, already, repl: !!x.d.repl };
+  }));
+}
+function advCopy(text, what) {
+  try { navigator.clipboard.writeText(text); toast(what + ' copied'); } catch (e) { toast('Could not copy'); }
+}
+function advMailto(evId, i) {
+  const h = advHandoff(evId)[i]; if (!h) return;
+  const C = advCompute(evId), M = advMail();
+  const x = Object.assign({}, h, { meet: (S.meet && S.meet.name) || '', from: evName(C.ev) });
+  const to = [h.diverMail, h.coachMail].filter(Boolean).join(',');
+  location.href = `mailto:${encodeURIComponent(to).replace(/%2C/g, ',')}?subject=${encodeURIComponent(advFill(M.subject, x))}&body=${encodeURIComponent(advFill(M.body, x))}`;
+}
+function advHandoffCsv(evId) {
+  const C = advCompute(evId), M = advMail();
+  const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const lines = [['DiveMeets ID', 'Diver', 'Team', 'Event', 'Already entered', 'Replacement', 'Diver email', 'Coach', 'Coach email', 'Subject', 'Body'].join(',')];
+  advHandoff(evId).forEach(h => {
+    const x = Object.assign({}, h, { meet: (S.meet && S.meet.name) || '', from: evName(C.ev) });
+    lines.push([h.dm, h.name, h.team, h.event, h.already ? 'Yes' : '', h.repl ? 'Yes' : '', h.diverMail, h.coach, h.coachMail, advFill(M.subject, x), advFill(M.body, x)].map(q).join(','));
+  });
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'invitations-' + String(evName(C.ev)).replace(/[^A-Za-z0-9]+/g, '-').toLowerCase() + '.csv'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+function advHandoffHTML(evId) {
+  const H = advHandoff(evId); if (!H.length) return '';
+  const M = advMail();
+  const missing = H.filter(h => !h.dm).length;
+  return `<div class="adv-hand">
+    <div class="adv-sh">Enter them on DiveMeets, then invite</div>
+    <div class="adv-hint">For each: type the DiveMeets ID, pick <b>${esc(H[0].event)}</b>, confirm. ${missing ? `<span class="adv-need">${missing} without a DiveMeets ID: drop the Event CSV in step 3.</span>` : ''} Emails come from the Registered Coaches CSV (and a diver email report if you have one) and are kept for this session only.</div>
+    <table class="adv-tbl"><thead><tr><th>DiveMeets ID</th><th>Diver</th><th>Event</th><th>Coach</th><th>Email to</th><th></th></tr></thead><tbody>
+    ${H.map((h, i) => `<tr><td>${h.dm ? `<button class="chip" title="Copy" onclick="advCopy('${esc(h.dm)}','ID')">${esc(h.dm)}</button>` : '<span class="adv-need">none</span>'}</td>
+      <td><b>${esc(h.name)}</b>${h.repl ? ' <span class="adv-tag">replacement</span>' : ''}<div class="adv-club">${esc(h.team)}</div></td>
+      <td>${esc(h.event)}${h.already ? '<div class="adv-hint">already entered</div>' : ''}</td>
+      <td>${esc(h.coach)}</td>
+      <td class="adv-club">${esc([h.diverMail || 'no diver email', h.coachMail || 'no coach email'].join(' · '))}</td>
+      <td><button class="chip" onclick="advMailto('${evId}',${i})">Email…</button></td></tr>`).join('')}
+    </tbody></table>
+    <div class="adv-btns"><button class="chip" onclick="advCopy(${esc(JSON.stringify(H.map(h => h.dm).filter(Boolean).join('\n')))},'IDs')">Copy all IDs</button><button class="chip" onclick="advHandoffCsv('${evId}')">CSV for mail merge</button></div>
+    <details class="adv-redrop"><summary>Invitation wording</summary>
+      <div class="adv-hint">Fill-ins: {first} {last} {name} {event} {from} {meet} {coach} {dm} {team}</div>
+      <input class="vol-in" style="width:100%;margin:4px 0" value="${esc(M.subject)}" onchange="advSetMail('subject',this.value)"/>
+      <textarea class="adv-ta" style="min-height:150px" onchange="advSetMail('body',this.value)">${esc(M.body)}</textarea>
+    </details>
+  </div>`;
+}
 function advUnconfirm(evId) { advSave(a => { delete a.ok[evId]; }); }
 function advClearResults(evId) {
   askConfirm({ title: 'Remove these results?', message: 'The sheet and any confirmation for this event are removed. You can undo with Cmd+Z.', confirmText: 'Remove', danger: true,
@@ -616,10 +753,10 @@ function advSetupHTML() {
         : `<div class="adv-btns"><button class="chip" onclick="UI.advIntlPaste='';render()">${A.intlAt ? 'Add more' : 'Paste the list'}…</button>${A.intlAt ? '' : `<button class="chip" onclick="advNoIntl()">There are none</button>`}</div>`}
       <div class="adv-hint">Any diver can also be changed on the results below.</div>
     </div>
-    <div class="adv-step"><div class="adv-sh">3 · Ages (for the junior exception)</div>
+    <div class="adv-step"><div class="adv-sh">3 · DiveMeets reports (ages, IDs, coaches)</div>
       <div class="adv-sl">${A.agesAt ? `<b>${Object.keys(A.ages || {}).length}</b> divers, loaded ${esc(new Date(A.agesAt).toLocaleString())}` : 'Not loaded: juniors are taken from the Junior HP Squad list'}</div>
-      <label class="chip" style="cursor:pointer">Choose the DiveMeets Event CSV…<input type="file" accept=".csv,text/csv" multiple style="display:none" onchange="advLoadAges(this.files);this.value=''"/></label>
-      <div class="adv-hint">Junior = AQUA age ${ADV_JUNIOR_MAX_AGE} or under (meet year minus birth year, from membership by the CSV's member number).</div>
+      <label class="chip" style="cursor:pointer">Choose the CSV reports…<input type="file" accept=".csv,text/csv" multiple style="display:none" onchange="advLoadAges(this.files);this.value=''"/></label>
+      <div class="adv-hint">Event CSV and Diver Coach of Record give DiveMeets IDs, coaches and ages; Registered Coaches gives coach emails. Junior = AQUA age ${ADV_JUNIOR_MAX_AGE} or under (meet year minus birth year, from membership by the CSV's member number).</div>
     </div>
   </div>`;
 }
@@ -663,7 +800,7 @@ function advEventHTML(evId) {
     ${(() => { const ch = advChanges(evId, C); return ch && (ch.invite.length || ch.withdrawn.length) ? `<div class="adv-block adv-chg"><b>Changed since confirmed.</b>${ch.withdrawn.length ? ` Not going: ${esc(ch.withdrawn.join(', '))}.` : ''}${ch.invite.length ? ` <b>Invite: ${esc(ch.invite.join(', '))}.</b>` : ''} <button class="chip" onclick="advConfirm('${evId}')">Confirm the new list</button></div>` : ''; })()}
     ${blockers.length && !ok ? `<div class="adv-block">${blockers.map(b => `<div>${esc(b)}</div>`).join('')}</div>` : ''}
     <table class="adv-tbl"><thead><tr><th>Place</th><th>Diver</th><th>DD</th><th>Total</th><th>Status</th><th>Result</th><th></th></tr></thead><tbody>${rows}</tbody></table>
-    ${ok ? '' : `<details class="adv-redrop"><summary>Drop a newer sheet</summary>${drop}</details>`}`;
+    ${ok ? advHandoffHTML(evId) : `<details class="adv-redrop"><summary>Drop a newer sheet</summary>${drop}</details>`}`;
 }
 function renderAdvModal() {
   const evs = advAllEvents();
@@ -677,7 +814,7 @@ function renderAdvModal() {
   const body = !fmt()
     ? `<p class="adv-hint">Add a meet Format first. Advancement uses its numbers (top N, qualifying scores, finalists, extras).</p><button class="btn" onclick="openFormat()">Open Format</button>`
     : !evs.length ? `<p class="adv-hint">No qualifier or prelim on this schedule feeds another round yet.</p>`
-    : `${advSetupHTML()}${msg}<div class="chiprow adv-evs">${evs.map(chip).join('')}</div>${advEventHTML(UI.advEv)}`;
+    : `${advSetupHTML()}${msg}<div class="ann-dz adv-dz adv-dzall" ondragover="annDragOver(event)" ondragleave="annDragLeave(event)" ondrop="advDropMany(event)"><b>${UI.advBusy ? 'Reading…' : 'Drop any number of DiveMeets results PDFs here'}</b><span class="adv-hint"> each goes to the event it matches</span> <label class="chip" style="cursor:pointer">Choose files…<input type="file" accept="application/pdf,.pdf" multiple style="display:none" onchange="advImportMany(this.files);this.value=''"/></label></div><div class="chiprow adv-evs">${evs.map(chip).join('')}</div>${advEventHTML(UI.advEv)}`;
   return `<div class="modal modal-xl adv-modal" onclick="event.stopPropagation()">
     <div class="modal-hd"><div><span class="modal-title">Advancement</span><div class="adv-hint">Drop the official results; get who advances under the meet's rules, with a reason for every name. A person confirms each list.</div></div>
       <button class="modal-close" aria-label="Close" onclick="UI.modal=null;render()">×</button></div>
