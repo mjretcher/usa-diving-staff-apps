@@ -448,9 +448,89 @@ async function advImportMany(fileList) {
   UI.advMsg = { bad: log.some(l => /not loaded|fits/.test(l)), lines: log };
   render();
 }
-function advDropMany(e) { e.preventDefault(); e.stopPropagation(); try { e.currentTarget.classList.remove('ann-dz-over'); } catch (x) { } advImportMany(e.dataTransfer && e.dataTransfer.files); }
+function advDropMany(e) { e.preventDefault(); e.stopPropagation(); try { e.currentTarget.classList.remove('ann-dz-over'); } catch (x) { } advDropAny(e.dataTransfer && e.dataTransfer.files); }
 function advDrop(e, evId) { e.preventDefault(); e.stopPropagation(); try { e.currentTarget.classList.remove('ann-dz-over'); } catch (x) { } advImport(evId, e.dataTransfer && e.dataTransfer.files); }
 function advPick(input, evId) { advImport(evId, input.files); input.value = ''; }
+
+
+// ── SETUP FILE ────────────────────────────────────────────────────────
+// Everything loaded for a meet (lists, statuses, DiveMeets IDs, ages, results,
+// declines, wording), saved as one file a colleague can drop into their own
+// copy, or into next season's schedule. Events are matched by sex, board,
+// round and style, never by id, so a file moves between schedules.
+// Contact emails ride along only when asked, and on load they are kept for
+// the browser session like the CSVs they came from.
+function advEvDesc(ev) { return { gender: ev.gender, apparatus: ev.apparatus, round: ev.round, style: ev.style || 'Individual' }; }
+function advEvByDesc(d) {
+  const hits = advAllEvents().map(x => x.ev).filter(ev => ev.gender === d.gender && ev.round === d.round && (ev.style || 'Individual') === d.style && sameApparatus(ev.apparatus, d.apparatus));
+  return hits.length === 1 ? hits[0] : null;
+}
+function advBundle(withContacts) {
+  const A = advRead();
+  const byId = id => { const ev = advFindEvent(id); return ev ? advEvDesc(ev) : null; };
+  const res = Object.entries(A.res || {}).map(([id, r]) => ({ ev: byId(id), r })).filter(x => x.ev);
+  const out = Object.entries(A.out || {}).map(([id, o]) => ({ ev: byId(id), o })).filter(x => x.ev && Object.keys(x.o).length);
+  const B = { kind: 'usad-advancement-setup', v: 1, meet: (S.meet && S.meet.name) || '', saved: new Date().toISOString(),
+    list: A.list || null, status: A.status || {}, intlAt: A.intlAt || null, intlNames: A.intlNames || null,
+    ages: A.ages || {}, agesAt: A.agesAt || null, reg: A.reg || {}, res, out, mail: A.mail || null, notice: A.notice || null };
+  if (withContacts) B.contacts = ADV_CONTACT;
+  return B;
+}
+function advSaveBundle(withContacts) {
+  const blob = new Blob([JSON.stringify(advBundle(withContacts), null, 1)], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = 'advancement-setup-' + String((S.meet && S.meet.name) || 'meet').replace(/[^A-Za-z0-9]+/g, '-').toLowerCase() + '.json'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+// Merge a setup file in. What this schedule already has is kept: results on
+// an event, a pasted list, or a status someone set here are not overwritten.
+async function advLoadBundle(B, fileName) {
+  if (!B || B.kind !== 'usad-advancement-setup') { UI.advMsg = { bad: true, lines: [`${fileName}: not an Advancement setup file.`] }; render(); return; }
+  const lines = [], miss = [];
+  let nRes = 0, nOut = 0;
+  advSave(a => {
+    if (B.list && !a.list) { a.list = B.list; lines.push(`Qualified list: ${B.list.athletes.length} athletes.`); }
+    const st = B.status || {}; let nSt = 0;
+    Object.keys(st).forEach(k => { if (!a.status[k]) { a.status[k] = st[k]; nSt++; } });
+    if (B.intlAt && !a.intlAt) { a.intlAt = B.intlAt; a.intlNames = B.intlNames || a.intlNames; }
+    if (nSt) lines.push(`International / dual-citizen status for ${nSt} athletes.`);
+    a.reg = Object.assign({}, B.reg || {}, a.reg || {});
+    a.ages = Object.assign({}, B.ages || {}, a.ages || {});
+    if (B.agesAt && !a.agesAt) a.agesAt = B.agesAt;
+    if (Object.keys(B.reg || {}).length) lines.push(`DiveMeets IDs, teams and coaches for ${Object.keys(B.reg).length} divers; ages for ${Object.keys(B.ages || {}).length}.`);
+    (B.res || []).forEach(x => { const ev = advEvByDesc(x.ev); if (!ev) { miss.push(`${x.ev.gender} ${x.ev.apparatus} ${x.ev.round}`); return; } if (!a.res[ev.id]) { a.res[ev.id] = x.r; nRes++; } });
+    (B.out || []).forEach(x => { const ev = advEvByDesc(x.ev); if (!ev) return; a.out = a.out || {}; a.out[ev.id] = Object.assign({}, x.o, a.out[ev.id] || {}); nOut += Object.keys(x.o).length; });
+    if (B.mail && !a.mail) a.mail = B.mail;
+    if (B.notice && !a.notice) a.notice = B.notice;
+  });
+  if (nRes) lines.push(`Results for ${nRes} event${nRes === 1 ? '' : 's'}.`);
+  if (nOut) lines.push(`${nOut} declared not attending.`);
+  if (miss.length) lines.push(`No single matching event here for: ${miss.join(', ')}.`);
+  if (B.contacts) { ['coach', 'diver', 'diverDm'].forEach(k => Object.assign(ADV_CONTACT[k], B.contacts[k] || {})); lines.push('Emails loaded for this session.'); }
+  // Ages from the entry report are a year short for some divers: look up
+  // AQUA age from membership when the file carries member numbers.
+  if (B.members && Object.keys(B.members).length) {
+    const entries = {};
+    Object.entries(B.members).forEach(([k, m]) => { entries[k] = { member: m, age: ((B.ages || {})[k] || {}).age }; });
+    const aq = await advAquaAges(entries);
+    const nAq = Object.values(aq).filter(x => x.src === 'aqua').length;
+    advSave(a => { Object.entries(aq).forEach(([k, v]) => { if (v.src === 'aqua' || !a.ages[k]) a.ages[k] = v; }); });
+    lines.push(`AQUA age from membership for ${nAq} of ${Object.keys(aq).length} divers.`);
+  }
+  UI.advMsg = { bad: !!miss.length, lines: [`${fileName}:`].concat(lines) };
+  render();
+}
+// One drop zone for everything: results PDFs, DiveMeets CSVs, setup files.
+async function advDropAny(fileList) {
+  const files = Array.from(fileList || []);
+  const pdf = files.filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
+  const csv = files.filter(f => /\.csv$/i.test(f.name));
+  const json = files.filter(f => /\.json$/i.test(f.name));
+  if (!pdf.length && !csv.length && !json.length) { UI.advMsg = { bad: true, lines: ['Drop DiveMeets results PDFs, DiveMeets CSV reports, or an Advancement setup file.'] }; render(); return; }
+  for (const f of json) { try { await advLoadBundle(JSON.parse(await f.text()), f.name); } catch (e) { UI.advMsg = { bad: true, lines: [`${f.name}: ${e.message}`] }; render(); } }
+  if (csv.length) await advLoadAges(csv);
+  if (pdf.length) await advImportMany(pdf);
+}
 
 // ── EVENTS THAT FEED ANOTHER ROUND ────────────────────────────────────
 function advAllEvents() {
@@ -916,7 +996,7 @@ function renderAdvModal() {
   const body = !fmt()
     ? `<p class="adv-hint">Add a meet Format first. Advancement uses its numbers (top N, qualifying scores, finalists, extras).</p><button class="btn" onclick="openFormat()">Open Format</button>`
     : !evs.length ? `<p class="adv-hint">No qualifier or prelim on this schedule feeds another round yet.</p>`
-    : `${advSetupHTML()}${msg}<div class="ann-dz adv-dz adv-dzall" ondragover="annDragOver(event)" ondragleave="annDragLeave(event)" ondrop="advDropMany(event)"><b>${UI.advBusy ? 'Reading…' : 'Drop any number of DiveMeets results PDFs here'}</b><span class="adv-hint"> each goes to the event it matches</span> <label class="chip" style="cursor:pointer">Choose files…<input type="file" accept="application/pdf,.pdf" multiple style="display:none" onchange="advImportMany(this.files);this.value=''"/></label></div><div class="chiprow adv-evs">${evs.map(chip).join('')}</div>${advEventHTML(UI.advEv)}`;
+    : `${advSetupHTML()}${msg}<div class="ann-dz adv-dz adv-dzall" ondragover="annDragOver(event)" ondragleave="annDragLeave(event)" ondrop="advDropMany(event)"><b>${UI.advBusy ? 'Reading…' : 'Drop DiveMeets results PDFs, CSV reports or a setup file here'}</b><span class="adv-hint"> any number at once; each goes where it belongs</span> <label class="chip" style="cursor:pointer">Choose files…<input type="file" accept="application/pdf,.pdf,.csv,.json" multiple style="display:none" onchange="advDropAny(this.files);this.value=''"/></label> <button class="chip" title="Everything loaded here in one file, for a colleague or next season. Emails are left out." onclick="advSaveBundle(false)">Save setup file</button></div><div class="chiprow adv-evs">${evs.map(chip).join('')}</div>${advEventHTML(UI.advEv)}`;
   return `<div class="modal modal-xl adv-modal" onclick="event.stopPropagation()">
     <div class="modal-hd"><div><span class="modal-title">Advancement</span><div class="adv-hint">Drop the official results; get who advances under the meet's rules, with a reason for every name. A person confirms each list.</div></div>
       <button class="modal-close" aria-label="Close" onclick="UI.modal=null;render()">×</button></div>
