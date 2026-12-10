@@ -526,7 +526,8 @@ function advDecide(rows, R, look) {
     out[i] = d;
     // Declared not attending: off the list and not counted, so the next
     // eligible diver moves up (as the Junior Results Audit does).
-    if (look.declined && look.declined(r)) { d.kind = 'declined'; d.why = 'Declared not attending'; continue; }
+    const declined = !!(look.declined && look.declined(r));
+    if (declined && pre) { d.kind = 'declined'; d.why = 'Declared not attending'; continue; }
     if (pre) {
       d.kind = 'pre';
       d.why = `Already qualified (${pre.sec}); does not take a spot`;
@@ -538,6 +539,12 @@ function advDecide(rows, R, look) {
       continue;
     }
     rank++;
+    // A decline frees a U.S. place only. The diver keeps their actual placing
+    // in the count, so nobody behind them (a foreign diver above all) rises
+    // into a top-N position they did not earn. CCE ruling (f), Dec 2026:
+    // foreign divers are never moved into a qualifying position as a
+    // replacement; they advance only on their actual placement.
+    if (declined) { d.kind = 'declined'; d.why = 'Declared not attending'; continue; }
     const jrNoDD = !R.q && R.capJr && jr && ddLow;
     const nonDisp = st !== 'us' || jrNoDD;
     if (!nonDisp) {
@@ -600,9 +607,46 @@ function advConfirm(evId) {
   if (b.length) { toast(b[0], 5000); return; }
   const go = () => advSave(a => {
     a.ok[evId] = { at: new Date().toISOString(), next: C.next ? evName(C.next) : '', names: C.res.rows.filter((r, i) => C.D.rows[i].adv).map(r => r.name) };
-  });
+  }) || advSyncField(evId);
   if (C.D.warns) askConfirm({ title: 'Confirm with warnings?', message: `${C.D.warns} row${C.D.warns === 1 ? ' has' : 's have'} a warning. Confirm only once each has been checked.`, confirmText: 'Confirm', onConfirm: go });
   else go();
+}
+// What the next round's field in the schedule should be after this list.
+// Qualifier -> prelim: the prelim's "advancing in" box = advancers not already
+// entered in that prelim on DiveMeets (when the Event CSV is loaded), since
+// entered divers are already in the registered count. Prelim -> final: the
+// final's field = everyone advancing (can be more than 12 with extras).
+function advFieldPlan(evId) {
+  const C = advCompute(evId); if (!C || !C.next) return null;
+  const adv = C.D.rows.filter(d => d.adv).length;
+  if (C.ev.round === 'Qualifier') {
+    const H = advHandoff(evId);
+    const known = Object.keys(advRead().reg || {}).length > 0;
+    const want = known ? H.filter(h => !h.already).length : adv;
+    return { ev: C.next, field: 'advanceIn', want, have: advanceInTyped(C.next), adv, entered: known ? H.length - want : null };
+  }
+  if (C.ev.round === 'Prelim') return { ev: C.next, field: 'final', want: adv, have: Number(C.next.finalDivers || 0), adv };
+  return null;
+}
+function advSyncField(evId, quiet) {
+  const P = advFieldPlan(evId); if (!P || P.want === P.have) return;
+  const id = P.ev.id;
+  upd(st => (st.sessions || []).forEach(se => (se.events || []).forEach(e => {
+    if (e.id !== id) return;
+    if (P.field === 'advanceIn') e.advanceIn = P.want;
+    else { e.projectedDivers = P.want; e.finalDivers = P.want; e.numberOfDivers = P.want; e.autoFinals = false; }
+  })));
+  if (typeof scheduleSave === 'function') scheduleSave();
+  if (!quiet) toast(`${evName(P.ev)}: ${P.field === 'advanceIn' ? '+' + P.want + ' advancing in' : P.want + ' in the final'}; timing updated`);
+}
+function advFieldHTML(evId) {
+  const P = advFieldPlan(evId); if (!P) return '';
+  const what = P.field === 'advanceIn'
+    ? `${esc(evName(P.ev))}: ${P.adv} going through${P.entered ? `, ${P.entered} already entered there on DiveMeets` : ''}, so <b>+${P.want} advancing in</b>`
+    : `${esc(evName(P.ev))}: <b>${P.want} in the final</b>`;
+  return P.want === P.have
+    ? `<div class="adv-hint">Schedule: ${what}. The schedule already has this.</div>`
+    : `<div class="adv-chg">Schedule: ${what}; the schedule has ${P.field === 'advanceIn' ? '+' + P.have : P.have}. <button class="chip" onclick="advSyncField('${evId}')">Update the schedule</button></div>`;
 }
 function advRowKey(r) { return (r.names || [r.name]).map(advKey).join('+'); }
 function advDecline(evId, rowKey, on) {
@@ -701,6 +745,7 @@ function advHandoffHTML(evId) {
   const M = advMail();
   const missing = H.filter(h => !h.dm).length;
   return `<div class="adv-hand">
+    ${advFieldHTML(evId)}
     <div class="adv-sh">Enter them on DiveMeets, then invite</div>
     <div class="adv-hint">For each: type the DiveMeets ID, pick <b>${esc(H[0].event)}</b>, confirm. ${missing ? `<span class="adv-need">${missing} without a DiveMeets ID: drop the Event CSV in step 3.</span>` : ''} Emails come from the Registered Coaches CSV (and a diver email report if you have one) and are kept for this session only.</div>
     <table class="adv-tbl"><thead><tr><th>DiveMeets ID</th><th>Diver</th><th>Event</th><th>Coach</th><th>Email to</th><th></th></tr></thead><tbody>
