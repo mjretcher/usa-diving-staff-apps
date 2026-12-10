@@ -2448,3 +2448,12 @@ button.adv-bub.list{cursor:pointer;margin-top:3px;font-family:inherit}
 .adv-acc{font-size:11px;font-weight:700;color:var(--green,#1a7f37)}
 .vol-mini.adv-yes{border-color:var(--green,#1a7f37);color:var(--green,#1a7f37)}
 .adv-dmin{width:90px;height:26px;font-size:12px}
+
+.adv-trk{border:1px solid var(--bd);border-radius:8px;padding:8px 12px;background:var(--surf)}
+.adv-trk-r{cursor:pointer}
+.adv-trk-r:hover td{background:rgba(0,0,0,.03)}
+.adv-why{width:100%;max-width:360px;height:26px;font-size:12px}
+
+.adv-trk-h{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px}
+.adv-flag{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:7px;background:#b45309;color:#fff;font-size:10px;font-weight:800}
+.adv-unr{background:#fff7e6;border:1px solid #f0c27a;border-radius:6px;padding:6px 10px;font-size:12px;color:#7a4a00}
