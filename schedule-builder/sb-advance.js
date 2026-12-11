@@ -399,7 +399,9 @@ const ADV_NONUS_SEC = /non\s*-?\s*u\.?\s*s\.?\s*citizen/i;
 //   1    Bailey Monette (Minnesota Diving Academy)        14.00  247.40
 // A qualifier is printed as a "Final" of the qualifier meet, so the round is
 // taken from the event this sheet is dropped on, never from the title.
-const ADV_ROW = /^(T?\d{1,3}|-|–)\s+(\S.*?)\s+(\d{1,2}\.\d{1,2})\s+(\d{1,4}\.\d{1,2})(?:\s+([A-Z]{1,3}))?$/;
+// A prelim prints Preliminary and Total columns (a semi or final may print
+// more round columns): the last number is the Total, which the places follow.
+const ADV_ROW = /^(T?\d{1,3}|-|–)\s+(\S.*?)\s+(\d{1,2}\.\d{1,2})\s+((?:\d{1,4}\.\d{1,2}\s+)*\d{1,4}\.\d{1,2})(?:\s+([A-Z]{1,3}))?$/;
 function advParseResults(lines) {
   const unranked = [];
   let meet = '', title = '', titleMeta = null;
@@ -437,7 +439,7 @@ function advParseResults(lines) {
       names: people.map(p => p.name),
       club: [...new Set(people.map(p => p.club).filter(Boolean))].join(' / '),
       pair: people.length > 1,
-      dd: Number(m[3]), total: Number(m[4]),
+      dd: Number(m[3]), total: Number(m[4].trim().split(/\s+/).pop()),
     });
   }
   if (!title) problems.push('No "Event :" title line was found. Is this a DiveMeets Event Results printout?');
