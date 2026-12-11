@@ -2011,9 +2011,10 @@ function cueBlock(title, text) {
    Rows with nothing to say are one line, not a section. An announcer needs to see
    that Round 3 and a commercial come next, but does not need half a page for it. */
 // Moments the announcer works, copy or no copy.
-const ANN_BCAST_OWED = { presentation: 1, boardsclose: 1, ceremony: 1, finish: 1, handoff: 1 };
+const ANN_BCAST_OWED = { presentation: 1, anthem: 1, boardsclose: 1, ceremony: 1, finish: 1, handoff: 1 };
 function annBcastSubtitle(r, hasSay) {
   if (r.kind === 'presentation') return 'INTRODUCE THE FINALISTS \u2014 DIVE ORDER';
+  if (r.kind === 'anthem') return 'FINALISTS STAY STANDING';
   if (r.kind === 'boardsclose') return 'BOARDS CLOSE \u2014 LINE UP THE FINALISTS';
   if (r.kind === 'ceremony') return 'MEDAL CEREMONY';
   if (r.kind === 'ceremonyprep') return 'AWARDS AREA BEING SET';
@@ -2219,7 +2220,7 @@ function renderAnnBcastModal(sess) {
         ${st.mismatch.length ? `<br/><span style="color:var(--red);font-weight:700">${st.mismatch.map(m => `${esc(evName(m.ev))}: sheet has ${m.sheet}, the show is timed on ${m.sched}`).join(' · ')}.</span>` : ''}
       </div>
     </div>
-    <div class="modal-body">${body}</div>
+    <div class="modal-body">${tab === 'order' && typeof renderBcastAnthemCtl === 'function' ? `<div class="bc-panel" style="margin-bottom:14px">${renderBcastAnthemCtl(sess)}</div>` : ''}${body}</div>
     <div class="modal-foot">
       <button class="btn btn-gh" onclick="UI.modal=null;render()">Close</button>
       <div style="flex:1"></div>
