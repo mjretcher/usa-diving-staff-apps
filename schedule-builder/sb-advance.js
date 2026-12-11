@@ -893,7 +893,11 @@ function advDecide(rows, R, look) {
     } else {
       const within = rank <= R.n;
       const label = st === 'dual' ? 'Dual citizen declared for another country' : st === 'nonus' ? 'Non-U.S.' : 'Junior below the DD on 10-meter';
-      if (within && st === 'dual') { d.adv = true; d.kind = 'extra'; d.why = `${label}, ${advOrd(rank)}: advances and adds a U.S. place`; }
+      // A declared dual citizen is placed as a U.S. diver would be (non-U.S.
+      // divers ahead of them don't push them out), advances, and never takes
+      // a U.S. place: the U.S. count carries on behind them.
+      const dualIn = st === 'dual' && (within || us < R.n || scoreOK);
+      if (dualIn) { d.adv = true; d.kind = 'extra'; d.why = `${label}, ${advOrd(rank)}: advances and brings in another U.S. ${R.synchro ? 'team' : 'diver'}`; }
       else if (within && st === 'nonus' && (R.capNonUS == null || nNonUS < R.capNonUS)) { nNonUS++; d.adv = true; d.kind = 'extra'; d.why = `${label}, ${advOrd(rank)}: advances${R.capNonUS != null ? `, extra ${nNonUS} of ${R.capNonUS}` : ' without displacing a U.S. diver'}`; }
       else if (within && st === 'us' && jrNoDD && nJr < R.capJr) { nJr++; d.adv = true; d.kind = 'extra'; d.why = `${label} (${r.dd.toFixed(1)} of ${R.dd.toFixed(1)}), ${advOrd(rank)}: extra ${nJr} of ${R.capJr}`; }
       else if (scoreOK && R.q) { d.adv = true; d.kind = 'score'; d.why = `${label}; qualifying score ${r.total.toFixed(2)}`; }
