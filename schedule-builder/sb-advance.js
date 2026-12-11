@@ -892,12 +892,13 @@ function advDecide(rows, R, look) {
       else if (d.adv && ddLow) d.warn = R.q ? `List DD ${r.dd.toFixed(1)}; must meet ${R.dd.toFixed(1)} at the championships` : `List DD ${r.dd.toFixed(1)} is below the ${R.dd.toFixed(1)} minimum`;
     } else {
       const within = rank <= R.n;
-      const label = st === 'dual' ? 'Dual citizen declared for another country' : st === 'nonus' ? 'Non-U.S.' : 'Junior below the DD on 10-meter';
+      const label = st === 'dual' ? 'Dual citizen (U.S. citizen)' : st === 'nonus' ? 'Non-U.S.' : 'Junior below the DD on 10-meter';
       // A declared dual citizen is placed as a U.S. diver would be (non-U.S.
       // divers ahead of them don't push them out), advances, and never takes
       // a U.S. place: the U.S. count carries on behind them.
       const dualIn = st === 'dual' && (within || us < R.n || scoreOK);
-      if (dualIn) { d.adv = true; d.kind = 'extra'; d.why = `${label}, ${advOrd(rank)}: advances and brings in another U.S. ${R.synchro ? 'team' : 'diver'}`; }
+      if (st === 'dual' && !dualIn && lastUSTotal != null && Math.abs(r.total - lastUSTotal) < 1e-6) { d.kind = 'tie'; d.why = `${label}: tied with the last U.S. place at ${r.total.toFixed(2)}`; d.warn = 'Tie at the cut: the rulebook decides'; }
+      else if (dualIn) { d.adv = true; d.kind = 'extra'; d.why = `${label}, ${advOrd(rank)}: advances and brings in another U.S. ${R.synchro ? 'team' : 'diver'}`; }
       else if (within && st === 'nonus' && (R.capNonUS == null || nNonUS < R.capNonUS)) { nNonUS++; d.adv = true; d.kind = 'extra'; d.why = `${label}, ${advOrd(rank)}: advances${R.capNonUS != null ? `, extra ${nNonUS} of ${R.capNonUS}` : ' without displacing a U.S. diver'}`; }
       else if (within && st === 'us' && jrNoDD && nJr < R.capJr) { nJr++; d.adv = true; d.kind = 'extra'; d.why = `${label} (${r.dd.toFixed(1)} of ${R.dd.toFixed(1)}), ${advOrd(rank)}: extra ${nJr} of ${R.capJr}`; }
       else if (scoreOK && R.q) { d.adv = true; d.kind = 'score'; d.why = `${label}; qualifying score ${r.total.toFixed(2)}`; }
