@@ -862,7 +862,11 @@ function advDecide(rows, R, look) {
     const decRec = look.declined ? look.declined(r) : null;
     const declined = !!decRec;
     const decWhy = 'Declared not attending' + (decRec && decRec.why ? ': ' + decRec.why : '');
-    const exhRule = r.exh && look.exh ? look.exh(r) : null; // 'rank' | 'exh' | null
+    // DiveMeets prints international and dual-citizen divers as E. For them
+    // the E only marks that they don't displace a U.S. diver: they are always
+    // ranked on their placing and advance like any non-displacing diver.
+    // Staff decide "rank it / keep as exhibition" for a U.S. diver's E only.
+    const exhRule = r.exh ? (st !== 'us' ? 'rank' : look.exh ? look.exh(r) : null) : null; // 'rank' | 'exh' | null
     if (exhRule === 'exh') { d.kind = 'exh'; d.why = 'Exhibition only (staff decision): not ranked'; continue; }
     if (declined && pre) { d.kind = 'declined'; d.why = decWhy; continue; }
     if (pre) {
@@ -1274,7 +1278,7 @@ function advEventHTML(evId) {
       : `<div class="adv-hint">On Approved Petitions, so counted as earning a spot here (added after the qualifier). <button class="vol-mini" title="Only if this athlete was petitioned in before the qualifier: then they don't take a spot" onclick="advSetPrePet(${esc(JSON.stringify(k0))},'${app0}',true)">It was a pre-meet petition</button></div>`;
     const decHTML = d.kind !== 'declined' ? '' : `<div style="margin-top:3px"><input class="vol-in adv-why" placeholder="Reason (optional), e.g. injured, not travelling" value="${esc((((advRead().out || {})[evId] || {})[rk] || {}).why || '')}" onchange="advSetDeclineWhy('${evId}',${esc(JSON.stringify(rk))},this.value)"/></div>`;
     const exhV = r.exh ? (((advRead().exh || {})[evId]) || {})[rk] : null;
-    const exhHTML = !r.exh || ok ? '' : exhV
+    const exhHTML = !r.exh || ok ? '' : d.st !== 'us' ? `<div class="adv-hint">E on the sheet: ${d.st === 'dual' ? 'dual citizen' : 'international'}, ranked on placing.</div>` : exhV
       ? `<div class="adv-hint">${exhV === 'rank' ? 'E on the sheet; ranked by staff decision.' : ''} <button class="vol-mini" onclick="advSetExh('${evId}',${esc(JSON.stringify(rk))},null)">Undo</button></div>`
       : `<div class="adv-btns" style="margin-top:3px"><button class="vol-mini" onclick="advSetExh('${evId}',${esc(JSON.stringify(rk))},'rank')">Rank it</button><button class="vol-mini" onclick="advSetExh('${evId}',${esc(JSON.stringify(rk))},'exh')">Keep as exhibition</button></div>`;
     const cls = d.adv ? (d.repl ? 'in repl' : 'in') : d.kind === 'pre' ? 'pre' : d.kind === 'tie' ? 'tie' : 'outr';
