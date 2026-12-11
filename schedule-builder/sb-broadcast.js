@@ -139,6 +139,9 @@ const BCAST_DEFAULTS = {
   resetSplitAfter: 0,      // midIntros only — athlete number to break after (0 = halfway)
   introsOn: true,          // false = no walk-out at all; the block goes straight to diving
   introMode: 'own',        // own | withNext — introduce the next block's finalists here too
+  // anthemOn is left unset: unset = automatic (the first finals of the night
+  // only). true / false is a hand-set override for one block.
+  anthemSec: 90,           // National Anthem length — played straight after the introductions
   interleave: true,        // two finals in one session alternate round by round
   awardsMode: 'end',       // 'after' = ceremony follows each event | 'end' = both at the end
   flashMin: 5,
@@ -441,6 +444,79 @@ const BCAST_RESET_POS_HINT = {
   midIntros: 'Introductions split around the break — some finalists, break, the rest. This adds to the length of the show.',
   afterIntros: 'Finalists are introduced, then the break, then round one. This adds to the length of the show.',
 };
+// ── NATIONAL ANTHEM ───────────────────────────────────────────────────
+// One anthem a night, in the first finals on the broadcast clock that day,
+// right after its introductions. A block can be switched on or off by hand.
+function bcastFirstFinalsOfDay(sess) {
+  if (!sess || !sess.dayId) return false;
+  const par = (x) => (typeof isParallel === 'function' ? isParallel(x) : false);
+  const first = (S.sessions || [])
+    .filter(x => x.dayId === sess.dayId && !par(x) && bcastOn(x) && bcastHasFinal(x))
+    .sort((a, b) => (Number(a.warmupStartMinutes) || 0) - (Number(b.warmupStartMinutes) || 0))[0];
+  return Boolean(first && first.id === sess.id);
+}
+function bcastAnthemAuto(c) { return !(c && (c.anthemOn === true || c.anthemOn === false)); }
+function bcastAnthemOn(sess, c) {
+  c = c || bcastCfg(sess);
+  return bcastAnthemAuto(c) ? bcastFirstFinalsOfDay(sess) : c.anthemOn === true;
+}
+// 0 when it is off, so the rundown never has to ask twice.
+function bcastAnthemSec(sess, c) { c = c || bcastCfg(sess); return bcastAnthemOn(sess, c) ? clampSec(Number(c.anthemSec) || 0) : 0; }
+function setBcastAnthemAuto(sessId) {
+  upd(s => {
+    const sess = s.sessions.find(x => x.id === sessId); if (!sess || !sess.bcast) return;
+    delete sess.bcast.anthemOn;
+    cascadeSession(s, sess.id);
+  });
+}
+// A "National Anthem" written in as a show element would play it a second time.
+function bcastAnthemFlowDupes(sess) {
+  if (typeof bcastFlowItems !== 'function') return [];
+  try { return bcastFlowItems(sess).filter(it => /anthem/i.test(String(it.label || ''))); } catch (e) { return []; }
+}
+function setBcastAnthemSec(sessId, sec) { setBcast(sessId, 'anthemSec', clampSec(sec)); }
+function setBcastAnthemPart(sessId, part, value) {
+  const sess = S.sessions.find(x => x.id === sessId); if (!sess) return;
+  const cur = clampSec(Number(bcastCfg(sess).anthemSec) || 0);
+  const m = part === 'm' ? Math.max(0, Math.round(Number(value) || 0)) : Math.floor(cur / 60);
+  const x = part === 's' ? Math.max(0, Math.min(59, Math.round(Number(value) || 0))) : cur % 60;
+  setBcastAnthemSec(sessId, m * 60 + x);
+}
+// The setting, shown on the broadcast timing panel and on the dive-order screen
+// (where the finals order is loaded), so it can be set from either.
+function renderBcastAnthemCtl(sess) {
+  const c = bcastCfg(sess);
+  const sec = clampSec(Number(c.anthemSec) || 0);
+  const m = Math.floor(sec / 60), x = sec % 60;
+  let row = null;
+  try { row = ((calcSessTiming(sess) || {}).bcastRows || []).find(r => r.kind === 'anthem'); } catch (e) { }
+  const on = bcastAnthemOn(sess, c), auto = bcastAnthemAuto(c);
+  const dupes = on ? bcastAnthemFlowDupes(sess) : [];
+  const picks = [60, 75, 90, 120].map(v =>
+    `<button type="button" class="bc-dp ${sec === v ? 'on' : ''}" onclick="setBcastAnthemSec('${sess.id}',${v})">${bmmss(v)}</button>`).join('');
+  return `<div class="bc-f wide"><label>National Anthem <span class="bc-opt">right after the introductions</span></label>
+      <div class="chiprow" style="margin-bottom:6px">
+        <button type="button" class="chip ${on ? 'on' : ''}" onclick="setBcast('${sess.id}','anthemOn',true)">In this block</button>
+        <button type="button" class="chip ${on ? '' : 'on'}" onclick="setBcast('${sess.id}','anthemOn',false)">Not in this block</button>
+      </div>
+      <span class="bc-hint">${auto
+        ? `Set automatically: the anthem goes in the first finals of each night${on ? ', which is this block' : ', and that is not this block'}.`
+        : `Set by hand for this block. <button type="button" class="bc-dp ghost" onclick="setBcastAnthemAuto('${sess.id}')">Back to automatic</button> (first finals of each night only)`}</span>
+      ${on ? `<div class="bc-dur">
+        <div class="bc-dp-row">${picks}</div>
+        <span class="bc-dur-ms">
+          <input class="ep-inp bc-dur-i" type="number" min="0" max="60" step="1" value="${m}" aria-label="anthem minutes" onchange="setBcastAnthemPart('${sess.id}','m',this.value)"/><em>min</em>
+          <input class="ep-inp bc-dur-i" type="number" min="0" max="59" step="5" value="${x}" aria-label="anthem seconds" onchange="setBcastAnthemPart('${sess.id}','s',this.value)"/><em>sec</em>
+        </span>
+      </div>
+      <span class="bc-hint">${row
+        ? `Plays at <strong>${bclock(row.startSec)}</strong> to ${bclock(row.endSec)}, the moment the last finalist is introduced, while they are still standing. Round one moves back by its length.`
+        : (sec > 0 ? 'Plays the moment the last finalist is introduced, while they are still standing.' : 'Set to 0, so nothing prints.')}</span>
+      ${dupes.length ? `<span class="bc-hint warn">There is also a show element called “${esc(dupes[0].label)}” on this block's Flow list, so the anthem would print twice. Remove it under <button type="button" class="bc-dp ghost" onclick="UI.annSessId='${sess.id}';UI.annTab='flow';UI.modal='announcer';render()">Show elements…</button></span>` : ''}`
+      : ''}
+    </div>`;
+}
+
 function bcastResetPos(c) {
   const p = c && c.resetPos;
   return BCAST_RESET_POS.includes(p) ? p : 'afterIntros';
@@ -734,6 +810,7 @@ const PA_CUE_DEFAULTS = {
   boardsClose: 'Boards are now closed. Athletes, please clear the boards and towers and report to the marshalling area.',
   presentation: 'Ladies and gentlemen, please welcome your finalists for the {event}.',
   presentationCont: 'Continuing with the introduction of your finalists for the {event}.',
+  anthem: 'Ladies and gentlemen, please rise, if you are able, and remove your hats for the playing of our National Anthem.',
   reset: 'Our finalists have {break} to prepare. Diving begins in just a few minutes.',
   round: 'Round {round} of {rounds} — {event}.',
   break: '{break}. We return with round {round} of the {event}.',
@@ -854,6 +931,18 @@ function bcastRows(sess) {
       });
     });
   };
+  // The anthem follows the LAST name read, while the finalists are still
+  // standing on deck from their introductions — so it sits after the whole
+  // presentation (after the second half when a break splits it) and ahead of
+  // the reset break. Off by default: switching it on adds its length to the show.
+  const anthemSec = bcastAnthemSec(sess, c);
+  const pushAnthem = () => {
+    if (anthemSec <= 0) return;
+    push('anthem', 'anthem', 'NATIONAL ANTHEM', anthemSec, {
+      evName: evLabel,
+      note: (introsOff || coveredBy) ? '' : 'Finalists stay standing on deck after their introductions',
+    });
+  };
   const pushIntro = (label, divers, sec, cueKey, extra) =>
     push('presentation', cueKey || 'presentation', label, sec, Object.assign({ evName: introLabel || evLabel, divers, perSec: introPer, introRefs }, extra || {}));
 
@@ -866,11 +955,13 @@ function bcastRows(sess) {
   pushFlow('preIntros');
 
   if (introsOff) {
-    // Nothing at all. Not even a row saying there is nothing — a sheet that
+    pushAnthem();
+    // Nothing else at all. Not even a row saying there is nothing — a sheet that
     // narrates its own absences is a sheet nobody reads to the end.
   } else if (coveredBy) {
     // Marker only — no time. Label resolved at render time (see bcastRowLabel).
     push('introsdone', 'introsMoved', 'FINALISTS ALREADY INTRODUCED', 0, { evName: evLabel, prevSessId: coveredBy.id });
+    pushAnthem();
     // (time of those introductions is resolved at render time — see bcastIntrosDoneLabel)
   } else if (resetPos === 'midIntros' && resetSec > 0 && totalDivers > 1) {
     // Introductions split around the break: first block of athletes, break,
@@ -880,9 +971,11 @@ function bcastRows(sess) {
     pushIntro(`ATHLETE PRESENTATION (1–${cut})`, cut, sec1, null, { note: coverNext ? introLabel + ' — introduced together' : '', introFrom: 1, introTo: cut });
     pushReset();
     pushIntro(`ATHLETE PRESENTATION (${cut + 1}–${totalDivers})`, totalDivers - cut, introSec - sec1, 'presentationCont', { introFrom: cut + 1, introTo: totalDivers });
+    pushAnthem();
   } else {
     pushIntro(coverNext ? 'ATHLETE PRESENTATION — ALL FINALISTS' : 'ATHLETE PRESENTATION', totalDivers, introSec, null,
       { note: coverNext ? introLabel + ' — introduced together, once' : '' });
+    pushAnthem();
     if (resetPos === 'afterIntros' || (resetPos === 'midIntros' && resetSec > 0)) pushReset();
   }
   pushFlow('preRound1');
@@ -1221,6 +1314,8 @@ function renderBcastSessPanel(sess) {
       ${st.mismatch.length ? `<span class="bc-hint warn">${st.mismatch.map(m => `${esc(evName(m.ev))}: the sheet has ${m.sheet}, the show is timed on ${m.sched}`).join(' · ')}. The read uses the sheet; the clock uses the entries.</span>` : ''}
     </div>`;
   })()}
+
+    ${renderBcastAnthemCtl(sess)}
 
     <div class="bc-f wide"><label>${c.introsOn === false ? 'Break before round one' : 'Reset break around introductions'}</label>
       <input class="fi" value="${esc(c.resetName)}" onchange="setBcast('${sess.id}','resetName',this.value)" aria-label="Name of the break" placeholder="Commercial break"/>
@@ -1596,7 +1691,7 @@ function resetPaCues() {
 // the whole setup onto any other finals you pick, in the same order the meet
 // runs, so nothing has to be retyped.
 const BCAST_SHOW_KEYS = ['boardsCloseMin', 'introsOn', 'introSecPer', 'introFlatMin', 'resetSec', 'resetMin',
-  'resetName', 'resetPos', 'resetSplitAfter', 'introMode', 'interleave', 'awardsMode', 'flashMin', 'ceremonyPrepMin', 'ceremonyMin',
+  'resetName', 'resetPos', 'resetSplitAfter', 'anthemSec', 'introMode', 'interleave', 'awardsMode', 'flashMin', 'ceremonyPrepMin', 'ceremonyMin',
   'awardsBreakSec', 'awardsBreakName', 'awardsBreakPos', 'flashBreakSec', 'flashBreakName',
   'resetComm', 'resetOwn', 'resetUsadSec', 'awardsBreakComm', 'awardsBreakOwn', 'awardsBreakUsadSec', 'flashBreakComm', 'flashBreakOwn', 'flashBreakUsadSec'];
 
@@ -1758,6 +1853,7 @@ const PA_CUE_LABELS = {
   presentation: ['Athlete introductions', 'Read as the finalists are presented.'],
 
   presentationCont: ['Introductions after a mid-intro break', 'Only used when the break splits the introductions.'],
+  anthem: ['National Anthem', 'Read right after the last finalist is introduced, while they are still standing. Only used when the anthem is on for a block.'],
   reset: ['Reset / commercial break', 'Standard wording follows where you place the break. Edit it here to lock in your own line everywhere.'],
   round: ['Start of each round', 'Read at the top of every round.'],
   break: ['During a break', 'Read at each named break between rounds.'],
