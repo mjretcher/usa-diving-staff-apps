@@ -501,9 +501,9 @@ async function advImportMany(fileList) {
     try {
       const lines = await annPdfSheetLines(f);
       const p = advParseResults(lines);
-      if (!p.rows.length && !p.problems.length) {
+      if (!p.rows.length) {
         const st = advStartFromLines(lines);
-        if (st.err) { log.push(`${f.name}: not loaded. ${st.err}`); continue; }
+        if (st.err) { log.push(`${f.name}: not loaded. ${p.problems[0] && /Event :/.test(p.problems[0]) ? 'Not read as results or as a start list: ' + st.err : (p.problems[0] || st.err)}`); continue; }
         if (st.meta && st.meta.round === 'Final' && !st.qual) { log.push(`${f.name}: a finals start list; the watch list is for qualifiers and prelims.`); continue; }
         const ev = advStartTarget(st);
         if (!ev) { log.push(`${f.name}: start list fits no single ${st.qual ? 'qualifier' : 'prelim'} here. Drop it on its event below.`); continue; }
