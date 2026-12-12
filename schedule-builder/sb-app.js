@@ -1035,6 +1035,28 @@ function timedEventRows(t,sess){
   });
   return out;
 }
+// The reverse, for display only. A broadcast block with Interleave rounds on
+// keeps one timed entry per event (the run-of-show, exports and live view need
+// them apart), each carrying the shared window. On the session card and the
+// printed schedule that read as two separate events with the same time, while
+// a standard combined pair prints as one "A + B" row. Fold them the same way
+// here so combined events look alike wherever they run. Timing is untouched.
+function displayEventRows(t){
+  const evs=(t&&t.events)||[];
+  const pair=evs.filter(e=>e._bcastCombined);
+  if(pair.length<2)return evs;
+  const lead=pair[0];
+  const spds=[...new Set(pair.map(e=>bcastEvSpd(e)))];
+  const merged=Object.assign({},lead,{
+    _combined:true,_combinedMembers:pair.map(e=>e.id),
+    _combinedNames:pair.map(e=>evName(e)),
+    _combinedDivers:pair.reduce((a,e)=>a+entryValue(e),0),
+    _bcastSpdText:spds.join('/'),
+  });
+  const out=[];
+  evs.forEach(e=>{if(e===lead)out.push(merged);else if(!e._bcastCombined)out.push(e);});
+  return out;
+}
 // Blocks sort by start time. When two start at the same minute the one that RUNS
 // ALONGSIDE comes second, so it always reads as attached to its partner above it.
 function sessSortCmp(a,b){const d=Number(a.warmupStartMinutes)-Number(b.warmupStartMinutes);if(d)return d;return (a.parallel?1:0)-(b.parallel?1:0);}
@@ -4161,7 +4183,7 @@ function renderCardPrac(sess,t){
 }
 
 function renderCardEvents(sess,t){
-  return`${typeof liveSessRow==='function'?liveSessRow(sess,t):''}<div class="sc-events">${(t.events||[]).map(ev=>{
+  return`${typeof liveSessRow==='function'?liveSessRow(sess,t):''}<div class="sc-events">${displayEventRows(t).map(ev=>{
     const split=ev.manualSplit&&!isPlatform(ev.apparatus)&&ev.round!=='Final';
     const dur={evMin:ev.evMin,rawMin:ev.rawMin};
     const divers=ev._combined?ev._combinedDivers:entryValue(ev);
@@ -4174,7 +4196,7 @@ function renderCardEvents(sess,t){
       <span class="ev-handle" title="Drag to reorder or to another session">⠿</span>
       <div class="ev-info">
         <div class="ev-name">${esc(name)}${(ev._combined||ev._bcastCombined)?'<span class="ev-tag combined">COMBINED</span>':''}${ev._simul?'<span class="ev-tag simul">SIMULTANEOUS</span>':''}</div>
-        <div class="ev-sub">${diveSub} · ${fdur(ev.evMin)}${ev._bcastCombined?' for both':''}</div>
+        <div class="ev-sub">${diveSub} · ${fdur(ev.evMin)}</div>
       </div>
       <div class="ev-stat">
         <span class="ev-stat-val ${divers?'':'empty'}">${divers||'—'}</span>
@@ -6971,7 +6993,7 @@ function renderPP(timed,cfg,titleOverride){
     return`<tr class="pe ${i%2?'alt':''}">
       <td class="pe-nm">${esc(nm)}${(ev._combined&&showLbl)?`<span class="pe-tag combined">Combined</span>`:''}${(ev._simul&&showLbl)?`<span class="pe-tag simul">Simultaneous</span>`:''}${splitNow?`<span class="pe-tag split">Split boards</span>`:''}${(splitNow&&cfg.showUnsplitAlt)?`<span class="pe-tag altsplit">Unsplit: ${fdur(altSplitEvDur(ev))}</span>`:''}${(!splitNow&&splitEligible&&cfg.showSplitAlt)?`<span class="pe-tag altsplit">If split: ${fdur(altSplitEvDur(ev))}</span>`:''}</td>
       ${cfg.showEntries?`<td class="pe-div">${divers?divers+'<span class="pe-u">divers</span>':'<span class="pe-dash">—</span>'}</td>`:''}
-      ${cfg.showSec?`<td class="pe-sec">${ev._bcast?bcastEvSpd(ev):(ev.secondsPerDive||ev.defaultSpd||35)}<span class="pe-u">s/dive</span></td>`:''}
+      ${cfg.showSec?`<td class="pe-sec">${ev._bcastSpdText?ev._bcastSpdText:ev._bcast?bcastEvSpd(ev):(ev.secondsPerDive||ev.defaultSpd||35)}<span class="pe-u">s/dive</span></td>`:''}
       ${cfg.showTimes?`<td class="pe-tm">${cfg.startOnly?`Starts ${f12(ev.eventStartMinutes)}`:`${f12(ev.eventStartMinutes)} – ${f12(ev.eventEndMinutes)}`}</td>`:''}
     </tr>`;
   }
@@ -7008,7 +7030,7 @@ function renderPP(timed,cfg,titleOverride){
       </div>
       ${(()=>{const nt=sessNoteFor(sess,cfg);return nt?`<div class="pp-note">${esc(nt)}</div>`:''})()}
       ${cfg.showIntros!==false?ceremonyRow(cw.intro,'intro'):''}
-      <table class="pp-tbl"><tbody>${(t.events||[]).map(evRow).join('')}</tbody></table>
+      <table class="pp-tbl"><tbody>${displayEventRows(t).map(evRow).join('')}</tbody></table>
       ${cfg.showAwards!==false?ceremonyRow(cw.awards,'awards'):''}
     </div>`;
   }
