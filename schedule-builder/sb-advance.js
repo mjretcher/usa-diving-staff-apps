@@ -548,7 +548,26 @@ function advStartFromLines(lines) {
   const o = annSheetToOrder(secs[0]);
   if (o.problems.length) return { err: o.problems[0] };
   const text = lines.map(l => String(l.text || l || '')).join(' ');
-  return { meta: secs[0].meta, qual: /qualifier/i.test(text), rows: o.rows.map(r => ({ no: r.no, name: r.name, club: r.club, pair: !!r.pair })) };
+  const dd = advStartDDs(lines);
+  return { meta: secs[0].meta, qual: /qualifier/i.test(text), rows: o.rows.map(r => { const x = dd[advKey(r.name)]; return { no: r.no, name: r.name, club: r.club, pair: !!r.pair, dd: x ? x.dd : null, nDives: x ? x.n : 0 }; }) };
+}
+// The dive order prints each diver's list under their name: a row of dive
+// codes, then a row of DDs ("3.4 3.5 3.0 ..."). The DDs add up to the list DD.
+function advStartDDs(lines) {
+  const out = {}; let cur = null;
+  for (const ln of lines) {
+    const t = String(ln.text || ln || '').replace(/\s+/g, ' ').trim();
+    if (!t) continue;
+    if (annReadSheetTitle(t)) { cur = null; continue; }
+    if (/^\d\.\d(\s+\d\.\d)*$/.test(t)) {
+      if (cur) { cur.dd = Math.round((cur.dd + t.split(' ').reduce((a, v) => a + Number(v), 0)) * 10) / 10; cur.n += t.split(' ').length; }
+      continue;
+    }
+    const d = annParseDiverLine(t);
+    if (d && !d.pair) { cur = out[advKey(d.name)] = { dd: 0, n: 0 }; }
+  }
+  Object.keys(out).forEach(k => { if (!out[k].n) delete out[k]; });
+  return out;
 }
 function advPutStart(evId, f, s) {
   advSave(a => { a.start = a.start || {}; a.start[evId] = { file: f.name, at: new Date().toISOString(), rows: s.rows }; });
@@ -564,7 +583,7 @@ function advWatch(evId) {
   if (!ev || !s) return null;
   const A = advRead(), R = advRules(ev), reg = A.reg || {};
   const people = [];
-  s.rows.forEach(r => (r.pair ? r.name.split(/\s+and\s+/) : [r.name]).forEach(n => people.push({ name: n.trim(), club: r.club, key: advKey(n) })));
+  s.rows.forEach(r => (r.pair ? r.name.split(/\s+and\s+/) : [r.name]).forEach(n => people.push({ name: n.trim(), club: r.club, key: advKey(n), dd: r.pair ? null : (r.dd == null ? null : r.dd) })));
   const tower = R.app === '10m' && !R.synchro;
   people.forEach(p => {
     p.st = advStatusOf(p.key);
@@ -601,17 +620,29 @@ function advWatchHTML(evId) {
       ? `<b>${usTeams} U.S. ${unit} for ${R.n} final places: every U.S. ${R.synchro ? 'team' : 'diver'} who completes the prelim makes the final.</b>`
       : `<b>${usTeams} U.S. ${unit} for ${R.n} final places.</b>`;
     if (R.capNonUS != null && W.nonus.length) spots += ` ${W.nonus.length} non-U.S.: ${W.nonus.length > R.capNonUS ? `at most ${R.capNonUS} can make the final` : `within the cap of ${R.capNonUS}, so placing alone decides`}.`;
-    if (W.dual.length) spots += ` ${W.dual.length} declared dual: added on placing, no cap.`;
+    if (W.dual.length) spots += ` ${W.dual.length} declared dual: placed as U.S., each one in brings in another U.S. diver.`;
   }
   const line = (t, body, cls) => `<div class="adv-wl ${cls || ''}"><div class="adv-wt">${t}</div><div class="adv-wb">${body}</div></div>`;
   const parts = [];
   parts.push(line('Spots', spots));
   parts.push(line(`Non-U.S. (${W.nonus.length})`, W.nonus.length ? nm(W.nonus, p => p.club) + `<div class="adv-hint">${R.q ? 'They advance on their own placing and never take a U.S. spot.' : 'Capped in the final per the Format.'}</div>` : '<span class="adv-hint">None on the start list.</span>'));
-  parts.push(line(`Declared dual (${W.dual.length})`, W.dual.length ? nm(W.dual, p => p.club) + '<div class="adv-hint">Never take a U.S. place; added on placing.</div>' : '<span class="adv-hint">None.</span>'));
+  parts.push(line(`Declared dual (${W.dual.length})`, W.dual.length ? nm(W.dual, p => p.club) + '<div class="adv-hint">U.S. citizens: placed like any U.S. diver, and each one who places in brings in another U.S. diver.</div>' : '<span class="adv-hint">None.</span>'));
   if (R.q) parts.push(line(`Already qualified (${W.pre.length})`, W.pre.length ? nm(W.pre, p => p.pre.sec) + '<div class="adv-hint">May dive; never take a spot.</div>' : '<span class="adv-hint">None on the qualified list.</span>'));
-  if (W.tower) parts.push(line(`Juniors, AQUA ${ADV_JUNIOR_MAX_AGE} or under (${W.jr.length})`, W.jr.length
-    ? nm(W.jr, p => p.age != null ? 'AQUA ' + p.age + (p.ageRec && p.ageRec.src === 'csv' ? '?' : '') : 'Jr HP Squad') + `<div class="adv-hint">${R.q ? 'Tower: they may need the junior DD exception at the next round.' : `Juniors below the ${R.dd != null ? R.dd + ' ' : ''}DD are capped at ${R.capJr} in the final; DD is known once the results are in.`} "?" = age from the DiveMeets CSV, not yet checked against membership.</div>`
-    : '<span class="adv-hint">None found' + (W.noAge.length ? ' among divers with an age loaded' : '') + '.</span>', W.jr.length ? 'warn' : ''));
+  if (W.tower) {
+    const ageTxt = p => p.age != null ? 'AQUA ' + p.age + (p.ageRec && p.ageRec.src === 'csv' ? '?' : '') : 'Jr HP Squad';
+    const ddTxt = p => p.dd != null ? ' · DD ' + p.dd.toFixed(1) : '';
+    const low = R.dd != null ? W.jr.filter(p => p.dd != null && p.dd < R.dd - 1e-9) : [];
+    const ok = W.jr.filter(p => !low.includes(p) && p.dd != null);
+    const noDD = W.jr.filter(p => p.dd == null);
+    let body = '';
+    if (W.jr.length) {
+      if (R.dd != null) body += `<div><b class="adv-need">Below the ${R.dd.toFixed(1)} DD (${low.length}):</b> ${low.length ? nm(low, p => ageTxt(p) + ddTxt(p)) : '<span class="adv-hint">none</span>'}</div>`;
+      if (ok.length) body += `<div><b>At or above${R.dd != null ? ' ' + R.dd.toFixed(1) : ''} (${ok.length}):</b> ${nm(ok, p => ageTxt(p) + ddTxt(p))}</div>`;
+      if (noDD.length) body += `<div><b>DD not read (${noDD.length}):</b> ${nm(noDD, ageTxt)} <span class="adv-hint">${W.jr.every(p => p.dd == null) ? 'Drop the start list again to read the DDs from the dive lists.' : ''}</span></div>`;
+      body += `<div class="adv-hint">${R.q ? `Below the DD: they need the junior exception at the championships (all dives from 10-meter, no more than two voluntaries).` : `Juniors below the DD are capped at ${R.capJr} in the final; the rest are placed like any U.S. diver.`} DD = the total of the list on the start list. "?" = age from the DiveMeets CSV, not yet checked against membership.</div>`;
+    } else body = '<span class="adv-hint">None found' + (W.noAge.length ? ' among divers with an age loaded' : '') + '.</span>';
+    parts.push(line(`Juniors, AQUA ${ADV_JUNIOR_MAX_AGE} or under (${W.jr.length})`, body, low.length || noDD.length ? 'warn' : ''));
+  }
   if (R.q) parts.push(line(`U.S. on Approved Petitions (${W.pet.length})`, W.pet.length
     ? W.pet.map(p => `<span class="adv-wn">${e(p.name)} ${advPrePet(p.key, R.app) ? '<span class="adv-club">pre-meet petition</span>' : `<button class="vol-mini" title="Only if petitioned in before the qualifier: then they don't take a spot" onclick="advSetPrePet(${e(JSON.stringify(p.key))},'${R.app}',true)">Pre-meet petition</button>`}</span>`).join('') + '<div class="adv-hint">Unless marked as a pre-meet petition, they compete for a spot like anyone else.</div>'
     : '<span class="adv-hint">None.</span>', W.pet.some(p => !advPrePet(p.key, R.app)) ? 'warn' : ''));
