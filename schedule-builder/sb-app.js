@@ -3438,7 +3438,7 @@ function renderBar(timed){
             <button class="bm-item" onclick="UI.barMenu=false;openNewSchedule()">Start a new schedule…</button>
             ${datesPending()?`<button class="bm-item" onclick="UI.barMenu=false;openSetDates()">Set the meet dates…</button>`:''}
             <button class="bm-item" onclick="UI.barMenu=false;render();liveToggle()">${typeof liveOn==='function'&&liveOn()?'Turn off the live run sheet':'Live run sheet \u2014 record what actually happens'}</button>
-            <button class="bm-item" onclick="UI.barMenu=false;UI.modal='overview';render()">Meet overview board</button>
+            <button class="bm-item" onclick="UI.barMenu=false;openMeetBoard()">Whole meet (drag between days)</button>
             <button class="bm-item" onclick="UI.barMenu=false;UI.modal='export';render()">Export…</button>
             <button class="bm-item" onclick="UI.barMenu=false;render();openPresentation()">Presentation mode</button>
             <button class="bm-item" onclick="UI.barMenu=false;openImportBlocks()">Import blocks from another schedule…</button>
@@ -3458,6 +3458,7 @@ function renderBar(timed){
         <button class="bar-status ${st}" onclick="cycleStatus()" title="Click to advance status">${STATUS_LBL[st]}</button>
         <div class="bar-sep"></div>
         <button class="bb" onclick="openPlanner()" title="Put every event's rounds on days from one grid">Plan events</button>
+        ${typeof openMeetBoard==='function'?`<button class="bb" onclick="openMeetBoard()" title="Every day of the meet side by side. Drag sessions and events between days; the days re-stack themselves.">Whole meet</button>`:''}
         ${typeof openFormat==='function'?`<button class="bb" onclick="openFormat()" title="The meet's published rules: finalists, qualifier advancement, dives and DD minimums. Shows the longest each day can run.">Format</button>`:''}
         <button class="bb" onclick="openEntries()">Entries</button>
         ${typeof openAdvancement==='function'&&typeof fmt==='function'&&fmt()?`<button class="bb" onclick="openAdvancement()" title="Drop the official results of a qualifier or prelim and see who advances under the meet's rules">Advancement</button>`:''}
@@ -5226,62 +5227,7 @@ async function compareVersion(vid,label){
   render();
 }
 
-// ── MEET OVERVIEW BOARD ───────────────────────────────────────────────
-// Every day side-by-side as columns. Drag a block card onto another column to
-// move it there (lands at end of that day, times recomputed). Click a card to
-// jump to that day and open the block. The whole meet's shape at a glance.
-function ovDragStart(e,sessId){e.dataTransfer.setData('text/plain','OVSESS::'+sessId);e.dataTransfer.effectAllowed='move';}
-function ovDragOver(e,el){e.preventDefault();e.dataTransfer.dropEffect='move';el.classList.add('ov-drop');}
-function ovDragLeave(el){el.classList.remove('ov-drop');}
-function ovDrop(e,el,dayId){
-  el.classList.remove('ov-drop');
-  const data=e.dataTransfer.getData('text/plain');
-  if(!data.startsWith('OVSESS::'))return;
-  e.preventDefault();
-  const sessId=data.replace('OVSESS::','');
-  const sess=S.sessions.find(x=>x.id===sessId);
-  if(!sess||sess.dayId===dayId)return;
-  moveSessionToDay(sessId,dayId);
-  UI.modal='overview'; // keep the board open after the move
-  render();
-}
-function ovOpenSess(sessId){
-  const sess=S.sessions.find(x=>x.id===sessId);if(!sess)return;
-  UI.modal=null;UI.dayId=sess.dayId;UI.editSessId=sessId;render();
-}
-function renderOverviewModal(){
-  const timed=allTimed();
-  const cols=S.meet.days.map(day=>{
-    const daySess=timed.filter(s=>s.dayId===day.id);
-    const dayStart=daySess.length?Math.min(...daySess.map(s=>s.timing.warmupStartMinutes)):null;
-    const dayEnd=daySess.length?Math.max(...daySess.map(s=>s.timing.sessionEndMinutes)):null;
-    const cards=daySess.map(sess=>{
-      const t=sess.timing;
-      const isPrac=sess.isPractice;
-      const isTrain=isPrac&&sess.title==='Open Training';
-      const n=getSessNum(sess,timed);
-      const name=isPrac?(sess.title||'Practice'):`Session ${n}`;
-      const detail=isPrac?'':sess.events.map(ev=>evName(ev)).join(' · ');
-      const cls=isPrac?(isTrain?'ov-card train':'ov-card prac'):'ov-card comp';
-      return`<div class="${cls}" draggable="true" ondragstart="ovDragStart(event,'${sess.id}')" onclick="ovOpenSess('${sess.id}')" title="Click to open · drag to another day to move">
-        <div class="ov-card-name">${esc(name)}</div>
-        ${detail?`<div class="ov-card-detail">${esc(detail)}</div>`:''}
-        <div class="ov-card-time">${f12(t.warmupStartMinutes)} – ${f12(t.sessionEndMinutes)}</div>
-      </div>`;
-    }).join('');
-    return`<div class="ov-col" ondragover="ovDragOver(event,this)" ondragleave="ovDragLeave(this)" ondrop="ovDrop(event,this,'${day.id}')">
-      <button class="ov-col-hd ${day.id===UI.dayId?'active':''}" onclick="UI.modal=null;selectDay('${day.id}')" title="Go to this day">
-        <span class="ov-col-date">${shortDate(day.date)}</span>
-        <span class="ov-col-meta">${daySess.length?`${daySess.length} block${daySess.length===1?'':'s'} · ${f12(dayStart)}–${f12(dayEnd)}`:'empty'}</span>
-      </button>
-      <div class="ov-col-body">${cards||`<div class="ov-empty">Drop a block here</div>`}</div>
-    </div>`;
-  }).join('');
-  return`<div class="modal modal-xl" onclick="event.stopPropagation()">
-    <div class="modal-hd"><div><span class="modal-title">Meet overview</span><div style="font-size:11px;color:var(--tx3);margin-top:2px">Drag blocks between days · click a block to open it · click a day header to go there</div></div><button class="modal-close" aria-label="Close" onclick="UI.modal=null;render()">×</button></div>
-    <div class="modal-body ov-body-wrap"><div class="ov-board">${cols}</div></div>
-  </div>`;
-}
+// ── MEET OVERVIEW BOARD: see sb-meetboard.js ("Whole meet") ─────────
 
 // ── COMMAND PALETTE (Cmd/Ctrl+K) + NATURAL-LANGUAGE QUICK ADD ────────
 // One input for everything: fuzzy commands ("overview", "export excel",
@@ -5344,7 +5290,7 @@ function paletteCommands(){
   S.meet.days.forEach(d=>cmds.push({label:'Go to '+fullDate(d.date),hint:'day',run:()=>{UI.palette=null;selectDay(d.id)}}));
   cmds.push({label:'Start a new schedule…',hint:'new',run:()=>{UI.palette=null;openNewSchedule()}});
   if(datesPending())cmds.push({label:'Set the meet dates…',hint:'new',run:()=>{UI.palette=null;openSetDates()}});
-  cmds.push({label:'Meet overview board',hint:'view',run:()=>{UI.palette=null;UI.modal='overview';render()}});
+  cmds.push({label:'Whole meet overview board (drag events and blocks between days)',hint:'view',run:()=>{UI.palette=null;openMeetBoard()}});
   cmds.push({label:(UI.timeScale?'Switch to list view':'Switch to time-scale view'),hint:'view',run:()=>{UI.palette=null;UI.timeScale=!UI.timeScale;render()}});
   cmds.push({label:'Presentation mode',hint:'view',run:()=>{UI.palette=null;openPresentation()}});
   cmds.push({label:'Schedule health',hint:'check',run:()=>{UI.palette=null;UI.modal='conflicts';render()}});
@@ -6083,8 +6029,9 @@ function renderFacilityHoursModal(){
 }
 
 function renderModal(timed){
-  const fns={meet:renderMeetModal,'add-event':renderPickerModal,library:renderLibraryModal,generate:renderGenerateModal,'facility-hours':renderFacilityHoursModal,'add-block':renderAddBlockModal,conflicts:renderConflictsModal,history:renderHistoryModal,shortcuts:renderShortcutsModal,saveDialog:renderSaveDialogModal,projections:renderProjectionsModal,'add-day':renderAddDayModal,newSchedule:renderNewScheduleModal,setDates:renderSetDatesModal,'copy-day':renderCopyDayModal,overview:renderOverviewModal,'entry-sync':renderEntrySyncModal,'export':renderExportModal,'import-blocks':renderImportBlocksModal,'pa-cues':renderPaCueModal,'bcast-preview':renderBcastPreviewModal,'bcast-copy':renderBcastCopyModal,
+  const fns={meet:renderMeetModal,'add-event':renderPickerModal,library:renderLibraryModal,generate:renderGenerateModal,'facility-hours':renderFacilityHoursModal,'add-block':renderAddBlockModal,conflicts:renderConflictsModal,history:renderHistoryModal,shortcuts:renderShortcutsModal,saveDialog:renderSaveDialogModal,projections:renderProjectionsModal,'add-day':renderAddDayModal,newSchedule:renderNewScheduleModal,setDates:renderSetDatesModal,'copy-day':renderCopyDayModal,'entry-sync':renderEntrySyncModal,'export':renderExportModal,'import-blocks':renderImportBlocksModal,'pa-cues':renderPaCueModal,'bcast-preview':renderBcastPreviewModal,'bcast-copy':renderBcastCopyModal,
     ...(typeof renderPlannerModal==='function'?{'planner':renderPlannerModal}:{}),
+    ...(typeof renderMeetBoardModal==='function'?{'overview':renderMeetBoardModal}:{}),
     ...(typeof renderFormatModal==='function'?{'format':renderFormatModal}:{}),
     ...(typeof renderQualCheckModal==='function'?{'qualcheck':renderQualCheckModal}:{}),
     ...(typeof renderSeniorProjModal==='function'?{'srproj':renderSeniorProjModal}:{}),
