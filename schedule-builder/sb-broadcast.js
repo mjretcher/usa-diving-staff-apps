@@ -2145,6 +2145,32 @@ function bcastFitPages(doc) {
     }
     if (box().height > avail) pg.style.zoom = '';       // could not reach it honestly
   });
+  pages.forEach(pg => { try { bcastMarkLongSessions(pg, ppi); } catch (e) { } });
+}
+
+/* A session is kept in one piece (break-inside:avoid) so a short block never
+   straddles two sheets. But a block that cannot fit in the space it would start
+   in gets pushed whole to the next sheet, which left page 1 holding nothing but
+   the banner. So any session too tall for its starting space is allowed to run
+   on: the first one on a day's page is measured against the room under the
+   banner, the rest against a whole sheet. Rows still stay whole, and the column
+   headings repeat on the continuation page. Runs after the fit, on the page as it
+   will print, and clears itself first so a second print behaves the same. */
+function bcastMarkLongSessions(pg, ppi) {
+  const sess = Array.prototype.slice.call(pg.querySelectorAll('.bcs-sess'));
+  sess.forEach(el => el.classList.remove('bcs-long'));
+  if (!sess.length || !pg.getBoundingClientRect) return;
+  const pageW = pg.getBoundingClientRect().width / ppi;
+  if (!pageW) return;
+  const midIn = (BCAST_PAGE_IN.long + BCAST_PAGE_IN.short) / 2;
+  const avail = (pageW > midIn ? BCAST_PAGE_IN.short : BCAST_PAGE_IN.long) * ppi;
+  const hd = pg.querySelector('.bcs-phd');
+  const z = parseFloat(pg.style.zoom) || 1;
+  const hdH = hd ? hd.getBoundingClientRect().height : 0;
+  sess.forEach((el, i) => {
+    const room = (i === 0 ? avail - hdH - 24 * z : avail) - 4;
+    if (el.getBoundingClientRect().height > room) el.classList.add('bcs-long');
+  });
 }
 
 function printBroadcast(forCoaches) {
@@ -2226,6 +2252,10 @@ html,body{background:#fff;font-family:'Inter',system-ui,sans-serif;color:#1a1c2e
 .bcs-plogo{height:30px}
 .bcs-body{padding:12px 16px 4px}
 .bcs-sess{margin-bottom:14px;break-inside:avoid;page-break-inside:avoid}
+.bcs-sess.bcs-long{break-inside:auto;page-break-inside:auto}
+.bcs-long .bcs-hd,.bcs-long .bcs-inv{break-after:avoid;page-break-after:avoid}
+.bcs-tbl thead{display:table-header-group}
+.bcs-tbl tr{break-inside:avoid;page-break-inside:avoid}
 .bcs-hd{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding-bottom:4px;margin-bottom:5px;border-bottom:2px solid var(--navy)}
 .bcs-badge{font-size:8px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;background:var(--pool);color:#fff;padding:2px 7px;border-radius:4px}
 .bcs-nm{font-size:13px;font-weight:800;color:var(--navy)}
