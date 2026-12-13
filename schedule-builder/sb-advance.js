@@ -477,7 +477,9 @@ async function advImport(evId, fileList) {
     if (st && !st.err) {
       const m2 = advSheetFits(st.meta, ev);
       const fin = st.meta && st.meta.round === 'Final' && !st.qual;
-      if (m2 || fin) UI.advMsg = { bad: true, lines: [`${f.name}: start list not loaded.`, fin ? 'It is a finals start list; the watch list is for qualifiers and prelims.' : m2] };
+      const finEv = fin ? (ev.round === 'Prelim' && advNextEvent(ev) && !advSheetFits(st.meta, advNextEvent(ev)) ? advNextEvent(ev) : advFinalsTarget(st.meta)) : null;
+      if (fin && finEv) UI.advMsg = { bad: false, lines: advFinalOrderMsg(f, finEv, advPutFinalOrder(f, st, finEv)) };
+      else if (m2 || fin) UI.advMsg = { bad: true, lines: [`${f.name}: start list not loaded.`, fin ? 'It is a finals start list, and no single final here fits it.' : m2] };
       else { advPutStart(evId, f, st); UI.advMsg = { bad: false, lines: [`${f.name}: start list, ${st.rows.length} ${st.rows[0] && st.rows[0].pair ? 'teams' : 'divers'}. Watch list below.`] }; }
     } else if (p.problems.length || mis || !p.rows.length) {
       UI.advMsg = { bad: true, lines: [`${f.name}: nothing was loaded.`].concat(p.problems.length ? p.problems : mis ? [mis] : ['No divers were read.']) };
@@ -506,7 +508,12 @@ async function advImportMany(fileList) {
       if (!p.rows.length) {
         const st = advStartFromLines(lines);
         if (st.err) { log.push(`${f.name}: not loaded. ${p.problems[0] && /Event :/.test(p.problems[0]) ? 'Not read as results or as a start list: ' + st.err : (p.problems[0] || st.err)}`); continue; }
-        if (st.meta && st.meta.round === 'Final' && !st.qual) { log.push(`${f.name}: a finals start list; the watch list is for qualifiers and prelims.`); continue; }
+        if (st.meta && st.meta.round === 'Final' && !st.qual) {
+          const finEv = advFinalsTarget(st.meta);
+          if (!finEv) { log.push(`${f.name}: a finals start list that fits no single final here. Drop it on its prelim below.`); continue; }
+          advFinalOrderMsg(f, finEv, advPutFinalOrder(f, st, finEv)).forEach(l => log.push(l));
+          continue;
+        }
         const ev = advStartTarget(st);
         if (!ev) { log.push(`${f.name}: start list fits no single ${st.qual ? 'qualifier' : 'prelim'} here. Drop it on its event below.`); continue; }
         advPutStart(ev.id, f, st);
@@ -674,6 +681,79 @@ function advWatchHTML(evId) {
   </div>`;
 }
 function advClearStart(evId) { advSave(a => { if (a.start) delete a.start[evId]; }); }
+
+// ── FINALS DIVE ORDER INTO THE ANNOUNCER SCRIPT ───────────────────────
+// One place for the finals order. Confirming a prelim list writes a DRAFT
+// order onto the final in the announcer script: the finalists in reverse
+// order of their prelim finish. Dropping the official DiveMeets finals start
+// list here replaces it, and any difference from the draft is listed so a
+// change never goes by quietly. Stored where the announcer already keeps it
+// (sess.announcer.order / .imports on the session the final dives in), so
+// the announcer screen, the broadcast block and the printed script read it.
+function advSessOf(evId) { return (S.sessions || []).find(s => (s.events || []).some(e => e.id === evId)) || null; }
+function advFinalOrderRec(finalId) { const s = advSessOf(finalId); return s && s.announcer && (s.announcer.imports || {})[finalId] || null; }
+function advDraftFinalRows(evId) {
+  const C = advCompute(evId); if (!C) return [];
+  const adv = C.res.rows.map((r, i) => ({ r, d: C.D.rows[i] })).filter(x => x.d.adv);
+  adv.sort((a, b) => b.r.total - a.r.total);
+  return adv.reverse().map((x, i) => ({ no: i + 1, name: (x.r.names || [x.r.name]).join(' and '), club: x.r.club || '' }));
+}
+// Write rows onto the final. Not behind the day lock: the order is meet-day
+// paperwork, like volunteers and advancement.
+function advWriteFinalOrder(finalId, rows, rec) {
+  const sess = advSessOf(finalId); if (!sess) return false;
+  advSave(() => {
+    const a = annEnsure(sess);
+    a.order = a.order || {}; a.order[finalId] = annOrderToText(rows);
+    if (a.clubs) delete a.clubs[finalId];
+    a.imports = a.imports || {}; a.imports[finalId] = rec;
+  });
+  return true;
+}
+function advSendDraftOrder(evId, quiet) {
+  const C = advCompute(evId); if (!C || !C.next || C.ev.round !== 'Prelim') return;
+  const cur = advFinalOrderRec(C.next.id);
+  if (cur && !cur.draft) { if (!quiet) toast('The official finals start list is already in the script; the draft was not written.', 5000); return; }
+  const rows = advDraftFinalRows(evId); if (!rows.length) return;
+  advWriteFinalOrder(C.next.id, rows, { file: 'Draft from prelim results', label: 'DRAFT: reverse order of prelim finish', at: new Date().toISOString(), count: rows.length, pair: false, boards: 1, draft: true, source: 'advancement', fromFile: (C.res || {}).file || '' });
+  if (!quiet) toast(`Draft finals order (${rows.length}) written to the announcer script for ${evName(C.next)}`);
+}
+// The official finals start list: names only (the script reads names).
+function advFinalsTarget(meta) {
+  const hits = [];
+  (S.sessions || []).forEach(s => (s.events || []).forEach(ev => { if (ev.round === 'Final' && !advSheetFits(meta, ev)) hits.push(ev); }));
+  return hits.length === 1 ? hits[0] : null;
+}
+function advPutFinalOrder(f, st, finalEv) {
+  const prev = advFinalOrderRec(finalEv.id);
+  const sess = advSessOf(finalEv.id);
+  const prevNames = prev && prev.draft && sess ? annParseOrder(sess.announcer.order[finalEv.id] || '').map(x => advKey(x.name)) : null;
+  const rows = st.rows.map(r => ({ no: r.no, name: r.name, club: r.club }));
+  const diff = [];
+  if (prevNames) {
+    const now = rows.map(r => advKey(r.name));
+    rows.forEach((r, i) => { const j = prevNames.indexOf(now[i]); if (j < 0) diff.push(`${r.name} is in the official order but not the draft`); else if (j !== i) diff.push(`${r.name}: ${advOrd(i + 1)} (draft ${advOrd(j + 1)})`); });
+    prevNames.forEach((k, j) => { if (!now.includes(k)) diff.push(`Draft ${advOrd(j + 1)} is not in the official order`); });
+  }
+  advWriteFinalOrder(finalEv.id, rows, { file: f.name, label: st.meta.title, at: new Date().toISOString(), count: rows.length, pair: Boolean(st.rows[0] && st.rows[0].pair), boards: 1, dmEventId: st.meta.dmEventId || '', source: 'advancement', replacedDraft: !!prevNames, diff });
+  return { rows, diff, replacedDraft: !!prevNames };
+}
+function advFinalOrderMsg(f, finalEv, r) {
+  return [`${f.name}: official finals order, ${r.rows.length} ${r.rows.length === 1 ? 'diver' : 'divers'}, now in the announcer script for ${evName(finalEv)}.`]
+    .concat(r.replacedDraft ? (r.diff.length ? ['Differs from the draft (reverse prelim finish):'].concat(r.diff.map(d => '• ' + d)) : ['Same order as the draft.']) : []);
+}
+// Shown on a prelim event once its list is confirmed.
+function advFinalOrderHTML(evId) {
+  const C = advCompute(evId); if (!C || !C.next || C.ev.round !== 'Prelim') return '';
+  const rec = advFinalOrderRec(C.next.id);
+  const sess = advSessOf(C.next.id);
+  const names = rec && sess ? annParseOrder(sess.announcer.order[C.next.id] || '') : [];
+  const head = !rec ? `<span class="adv-need">Not in the announcer script yet.</span> <button class="chip" onclick="advSendDraftOrder('${evId}')">Write the draft order</button>`
+    : rec.draft ? `<b>Draft</b>: reverse order of prelim finish. Drop the DiveMeets finals start list here to replace it. <button class="chip" onclick="advSendDraftOrder('${evId}')">Rewrite the draft</button>`
+    : `<b>Official</b> from ${esc(rec.file)} (${esc(new Date(rec.at).toLocaleString())}).${rec.replacedDraft ? (rec.diff && rec.diff.length ? ` <span class="adv-need">Differs from the draft:</span> ${rec.diff.map(esc).join('; ')}.` : ' Same order as the draft.') : ''}`;
+  return `<div class="adv-hand"><div class="adv-sh">Finals dive order (announcer script)</div><div class="adv-hint">${head}</div>
+    ${names.length ? `<div class="adv-hint" style="margin-top:4px">${names.map((x, i) => `${i + 1}. ${esc(x.name)}`).join(' &nbsp; ')}</div>` : ''}</div>`;
+}
 
 
 // ── SETUP FILE ────────────────────────────────────────────────────────
@@ -991,9 +1071,13 @@ function advConfirm(evId) {
   const C = advCompute(evId); if (!C) return;
   const b = advBlockers(C);
   if (b.length) { toast(b[0], 5000); return; }
-  const go = () => advSave(a => {
-    a.ok[evId] = { at: new Date().toISOString(), next: C.next ? evName(C.next) : '', names: C.res.rows.filter((r, i) => C.D.rows[i].adv).map(r => r.name) };
-  }) || advSyncField(evId);
+  const go = () => {
+    advSave(a => {
+      a.ok[evId] = { at: new Date().toISOString(), next: C.next ? evName(C.next) : '', names: C.res.rows.filter((r, i) => C.D.rows[i].adv).map(r => r.name) };
+    });
+    advSyncField(evId);
+    advSendDraftOrder(evId, true);
+  };
   if (C.D.warns) askConfirm({ title: 'Confirm with warnings?', message: `${C.D.warns} row${C.D.warns === 1 ? ' has' : 's have'} a warning. Confirm only once each has been checked.`, confirmText: 'Confirm', onConfirm: go });
   else go();
 }
@@ -1340,7 +1424,7 @@ function advEventHTML(evId) {
     ${(res.unranked || []).length ? `<div class="adv-unr"><b>Not ranked on the sheet:</b> ${res.unranked.map(u => esc(u.name) + ' (' + esc(u.mark) + ')').join(', ')}. They are left out of advancement.</div>` : ''}
     ${blockers.length && !ok ? `<div class="adv-block">${blockers.map(b => `<div>${esc(b)}</div>`).join('')}</div>` : ''}
     <table class="adv-tbl"><thead><tr><th>Place</th><th>Diver</th><th>DD</th><th>Total</th><th>Status</th><th>Result</th><th></th></tr></thead><tbody>${rows}</tbody></table>
-    ${ok ? advHandoffHTML(evId) : `<details class="adv-redrop"><summary>Drop a newer sheet</summary>${drop}</details>`}`;
+    ${ok ? advHandoffHTML(evId) + advFinalOrderHTML(evId) : `<details class="adv-redrop"><summary>Drop a newer sheet</summary>${drop}</details>`}`;
 }
 function renderAdvModal() {
   const evs = advAllEvents();

@@ -1191,7 +1191,8 @@ function annRows(sess) {
   evs.forEach((ev, i) => {
     const roster = annRoster(sess, ev, idx);
     const n = roster.length;
-    push('intro', evName(ev) + ' Final', Number(c.leadInSec || 0) + n * Number(c.perAthleteSec || 0) + Number(c.closeSec || 0), {
+    const draftOrd = (S.sessions || []).some(x => x.announcer && x.announcer.imports && x.announcer.imports[ev.id] && x.announcer.imports[ev.id].draft);
+    push('intro', evName(ev) + ' Final' + (draftOrd ? ' (DRAFT order: reverse prelim finish)' : ''), Number(c.leadInSec || 0) + n * Number(c.perAthleteSec || 0) + Number(c.closeSec || 0), {
       ev, evName: evName(ev), roster, divers: n, seq: i + 1, first: i === 0,
     });
   });
@@ -2299,7 +2300,8 @@ function renderAnnOrderTab(sess, targets) {
         <span style="font-size:11px;color:var(--tx3)">${roster.length} in the order${missing ? ` · ${missing} without a club` : ''}</span>
       </div>
       ${rec ? `<div style="font-size:11px;line-height:1.5;margin-bottom:8px;padding:6px 9px;border-radius:5px;background:var(--surf2);border:1px solid ${rec.roundWarn ? 'var(--red)' : 'var(--bd)'}">
-        Imported from <strong>${esc(rec.file)}</strong> — sheet says ${esc(rec.label)}, ${rec.count} ${rec.pair ? 'pairs' : 'divers'}${rec.boards > 1 ? `, ${rec.boards} boards merged` : ''}.${rec.byHand ? ' Placed on this event by hand.' : ''}
+        ${rec.draft ? `<strong style="color:var(--red)">DRAFT order</strong>: the finalists in reverse order of their prelim finish, from Advancement (${rec.count}). Drop the DiveMeets finals start list here or in Advancement to replace it.`
+          : `Imported from <strong>${esc(rec.file)}</strong> — sheet says ${esc(rec.label)}, ${rec.count} ${rec.pair ? 'pairs' : 'divers'}${rec.boards > 1 ? `, ${rec.boards} boards merged` : ''}.${rec.byHand ? ' Placed on this event by hand.' : ''}${rec.replacedDraft ? (rec.diff && rec.diff.length ? ` <span style="color:var(--red);font-weight:700">Differs from the draft: ${esc(rec.diff.join('; '))}.</span>` : ' Same order as the draft.') : ''}`}
         ${rec.roundWarn ? `<span style="color:var(--red);font-weight:700">This is the ${esc(rec.roundWarn)} sheet, not the ${esc(ev.round)} — check before printing.</span>` : ''}
       </div>` : ''}
       ${off ? `<div style="font-size:11px;line-height:1.5;margin-bottom:8px;padding:6px 9px;border-radius:5px;background:var(--wu-bg);border:1px solid var(--wu-bd);color:var(--tx2)">
