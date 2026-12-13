@@ -57,7 +57,7 @@ function category(fam, g) {
 }
 
 const S = {
-  meets: [], year: 'all', q: '', other: false,
+  meets: [], year: 'all', typ: 'all', q: '', other: false,
   meet: null, events: [], cur: 0, sort: null, sel: null, drag: false, open: null,
   show: {}, status: {}, corr: [], hpReady: true, dives: {},
 };
@@ -95,7 +95,7 @@ async function loadCatalog() {
   S.meets.sort((a, b) => b.year - a.year);   // stable: hand-entered meets join their year, not the bottom of the list
   await loadMeetStatus();
   $('mrTopMeets').textContent = S.meets.filter(m => !OTHER.has(m.cat)).length;
-  renderYears(); renderMeetList();
+  renderYears(); renderTypes(); renderMeetList();
 }
 
 // Hand-entered meets sit with the scraped meets of the same kind; anything unrecognised stays under "Entered by hand".
@@ -126,7 +126,7 @@ function setMeetStatus(m, v) {
     await nq(`INSERT INTO hp_results.meet_status (meet_name, meet_year, status, note, changed_by, changed_at) VALUES ($1,$2,$3,$4,$5, now())
       ON CONFLICT (meet_name, meet_year) DO UPDATE SET status = EXCLUDED.status, note = EXCLUDED.note, changed_by = EXCLUDED.changed_by, changed_at = now()`,
       [baseName(m), String(m.year), v, y || null, w]);
-    await loadMeetStatus(); renderMeetList(); renderMeet(); TR = null; toast('Saved.');
+    await loadMeetStatus(); renderMeetList(); renderMeet(); toast('Saved.');
   });
 }
 
@@ -134,9 +134,21 @@ function renderYears() {
   const ys = ['all', ...[...new Set(S.meets.map(m => m.year))].sort((a, b) => b - a)];
   $('mrYears').innerHTML = ys.map(y => `<button type="button" class="mr-chip${S.year === y ? ' on' : ''}" data-y="${y}">${y === 'all' ? 'All years' : y}</button>`).join('');
 }
+/* Meet type: the organizing body, read from the results family (or the name, for meets entered by hand). */
+const TYPES = [['all', 'All types'], ['trials', 'Olympic Trials meets'], ['USA Diving', 'USA Diving'], ['NCAA', 'NCAA'], ['World Aquatics', 'World Aquatics'], ['Other', 'Other']];
+function typeOf(m) {
+  const f = m.src === 'hand' ? (/USA Diving/i.test(m.name) ? 'USA Diving' : /NCAA/i.test(m.name) ? 'NCAA' : /World Aquatics|World Cup|FINA/i.test(m.name) ? 'World Aquatics' : '') : m.fam;
+  return ['USA Diving', 'NCAA', 'World Aquatics'].includes(f) ? f : 'Other';
+}
+// The meets the LA28 Olympic Trials list is computed from (2026 Nationals and 2026 Winter Nationals).
+const isTrialsMeet = (m) => m.year === 2026 && typeOf(m) === 'USA Diving' && /national/i.test(m.name) && !/junior|qualifier/i.test(m.name);
+function typeOk(m) { return S.typ === 'all' || (S.typ === 'trials' ? isTrialsMeet(m) : typeOf(m) === S.typ); }
+function renderTypes() {
+  $('mrTypes').innerHTML = TYPES.map(([k, l]) => `<button type="button" class="mr-chip${S.typ === k ? ' on' : ''}" data-t="${esc(k)}">${esc(l)}</button>`).join('');
+}
 function renderMeetList() {
   const q = S.q.toLowerCase();
-  const list = S.meets.filter(m => (S.year === 'all' || m.year === +S.year) && (S.other || !OTHER.has(m.cat)) && (!q || m.name.toLowerCase().includes(q) || String(m.group || '').toLowerCase().includes(q)));
+  const list = S.meets.filter(m => (S.year === 'all' || m.year === +S.year) && typeOk(m) && (S.other || S.typ === 'Other' || !OTHER.has(m.cat)) && (!q || m.name.toLowerCase().includes(q) || String(m.group || '').toLowerCase().includes(q)));
   if (!list.length) { $('mrMeetList').innerHTML = '<div class="mr-empty">No meets match.</div>'; return; }
   $('mrMeetList').innerHTML = CATS.map(c => {
     const ms = list.filter(m => m.cat === c); if (!ms.length) return '';
@@ -148,7 +160,7 @@ function renderMeetList() {
 /* ================= One meet ================= */
 async function openMeet(id) {
   const m = S.meets.find(x => x.id === id); if (!m) return;
-  S.meet = m; S.cur = 0; S.sort = null; S.sel = null; S.open = null; S.dives = {};
+  S.meet = m; S.cur = 0; S.sort = null; S.sel = null; S.open = null; S.dives = {}; S.cut = null;
   renderMeetList();
   try { history.replaceState(null, '', '#m' + encodeURIComponent(id)); } catch (e) {}
   $('mrMeetHead').innerHTML = `<div class="mr-loading">Reading ${esc(m.name)}…</div>`; $('mrEvents').innerHTML = ''; $('mrEvent').innerHTML = '';
@@ -307,9 +319,31 @@ function columns(E) {
     C.push({ k: 'p:' + rd.key, h: 'Place', g, rd }, { k: 's:' + rd.key, h: 'Score', g, rd, n: 1 }, { k: 'd:' + rd.key, h: 'D.D.', g, rd, n: 1 });
   });
   if (E.rounds.length > 1 && S.show.total !== false) C.push({ k: 'total', h: 'Total', g: 'gt', n: 1 });
+  const cl = cutLine(E);
+  if (cl) C.push({ k: 'cg', h: 'Gap', g: 'gw', n: 1, cl }, { k: 'cp', h: 'Per dive', g: 'gw', n: 1, cl }, { k: 'cd', h: '+D.D. to close', g: 'gw', n: 1, cl });
   return C;
 }
+/* What-if cut line: the score that held a chosen place in a chosen round, and each diver's distance from it.
+   "+D.D. to close" assumes the diver's execution in that round stays the same: points per unit of D.D. = round score / round D.D. */
+function cutLine(E) {
+  if (!S.cut || !S.cut.place) return null;
+  const rd = E.rounds.find(r => r.key === S.cut.rd) || E.rounds[E.rounds.length - 1];
+  const cells = E.divers.map(d => d.r[rd.key]).filter(c => c && c.posted != null);
+  const exact = cells.filter(c => c.place === S.cut.place).map(c => c.posted);
+  const placed = cells.filter(c => c.place != null).map(c => c.posted).sort((a, b) => b - a);
+  const line = exact.length ? Math.min(...exact) : placed[S.cut.place - 1];
+  if (line == null) return { rd, place: S.cut.place, line: null };
+  return { rd, place: S.cut.place, line };
+}
+function cutVals(c, d) {
+  const x = d.r[c.cl.rd.key]; if (!x || x.posted == null || c.cl.line == null) return null;
+  const gap = Math.round((x.posted - c.cl.line) * 100) / 100;
+  const nd = x.nd || null;
+  const rate = x.score != null && x.dd ? x.score / x.dd : null;
+  return { gap, per: nd ? gap / nd : null, dd: gap < 0 && rate ? -gap / rate : (gap >= 0 ? 0 : null) };
+}
 function val(c, d) {
+  if (c.cl) return valCut(c, d);
   if (c.k === 'place') return d.place != null ? fPlace(d.place) : (d.r[d.last?.key]?.placeText || (d.noPlace ? (d.corrected ? 'NP*' : 'NP') : ''));
   if (c.k === 'name') return d.name + (d.name2 ? ' / ' + d.name2 : '');
   if (c.k === 'team') return d.team;
@@ -318,6 +352,13 @@ function val(c, d) {
   if (t === 'p') return x.place != null ? fPlace(x.place) : (x.placeText || (x.posted != null ? 'NP' : ''));
   if (t === 's') return x.score != null ? f2(x.score) : '';
   if (t === 'd') return x.dd != null ? f1(x.dd) : '';
+  return '';
+}
+function valCut(c, d) {
+  const v = cutVals(c, d); if (!v) return '';
+  if (c.k === 'cg') return (v.gap > 0 ? '+' : '') + f2(v.gap);
+  if (c.k === 'cp') return v.per == null ? '' : (v.per > 0 ? '+' : '') + f2(v.per);
+  if (c.k === 'cd') return v.dd == null ? '' : v.dd === 0 ? 'clear' : '+' + f1(v.dd);
   return '';
 }
 function sortVal(c, d) {
@@ -363,13 +404,14 @@ function renderMeet() {
 function renderEvent() {
   const E = S.events[S.cur]; if (!E) { $('mrEvent').innerHTML = '<div class="mr-empty">No events.</div>'; return; }
   const C = columns(E), R = rowsOf(E), ck = checks(E);
-  const groups = []; for (const c of C) { const g = c.rd ? c.rd.key : (c.g === 'gt' ? 'total' : ''); const last = groups[groups.length - 1]; if (last && last.g === g) last.n++; else groups.push({ g, n: 1, cls: c.g, label: c.rd ? c.rd.label : (c.g === 'gt' ? 'Official total' : '') }); }
+  const groups = []; for (const c of C) { const g = c.rd ? c.rd.key : (c.g === 'gt' ? 'total' : c.g === 'gw' ? 'cut' : ''); const last = groups[groups.length - 1]; if (last && last.g === g) last.n++; else groups.push({ g, n: 1, cls: c.g, label: c.rd ? c.rd.label : (c.g === 'gt' ? 'Official total' : c.g === 'gw' ? cutLabel(c.cl) : '') }); }
   const lastIdx = E.rounds.length - 1;
   const cutAt = S.sort || E.rounds.length < 2 ? -1 : R.findIndex(d => d.lastIdx < lastIdx);
   const toggles = [['club', 'Club'], ...E.rounds.map(rd => ['r' + rd.key, rd.label]), ...(E.rounds.length > 1 ? [['total', 'Total']] : [])];
   $('mrEvent').innerHTML = `<div class="mr-evhead"><h3>${esc(E.title)}</h3><div class="mr-btns">
       ${toggles.map(([k, l]) => `<button type="button" class="mr-tog" data-tog="${esc(k)}" aria-pressed="${S.show[k] !== false}">${esc(l)}</button>`).join('')}
-      <button type="button" class="btn btn-sm" id="mrCopy">Copy table</button><button type="button" class="btn btn-sm btn-primary" id="mrCsv">CSV</button></div></div>
+      ${cutControl(E)}
+      <button type="button" class="btn btn-sm" id="mrCopy">Copy table</button><button type="button" class="btn btn-sm" id="mrCsv">CSV</button><button type="button" class="btn btn-sm btn-primary" id="mrXlsxEv">Excel</button></div></div>
     <div class="mr-flow">${E.rounds.map((rd, i) => `<span class="mr-rchip g${i % 3}">${esc(rd.label)} · ${E.divers.filter(d => d.r[rd.key]).length}</span>`).join('<span class="mr-arrow">→</span>')}</div>
     ${ck.length ? `<div class="mr-checks"><b>About this event</b><ul>${ck.map(c => `<li>${c}</li>`).join('')}</ul></div>` : ''}
     <div class="mr-grid"><table id="mrTable"><thead>
@@ -377,6 +419,16 @@ function renderEvent() {
       <tr>${C.map(c => `<th data-sort="${esc(c.k)}" class="${c.t ? 't ' : ''}${c.g}">${esc(c.h)}${S.sort && S.sort.k === c.k ? (S.sort.d > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr>
     </thead><tbody>${R.map((d, i) => rowHtml(E, C, d, i, i === cutAt)).join('')}</tbody></table></div>
     <p class="mr-note">NP = no place in that round, as published (exhibition entries show this way); NP* = a staff correction counts it. Drag across cells and press Ctrl+C or ⌘C to paste into Excel. Click a heading to sort, a name to open the diver.</p>`;
+}
+/* What-if line: pick a place in a round; every diver gets the gap to the score at that place,
+   the gap per dive, and how much more D.D. would close it at their own scoring rate. */
+function cutLabel(cl) { return cl ? `What-if: ${fPlace(cl.place)} in ${cl.rd.label.toLowerCase()}${cl.line != null ? ' = ' + f2(cl.line) : ''}` : ''; }
+function cutControl(E) {
+  const rd = E.rounds.find(r => r.key === (S.cut && S.cut.rd)) || E.rounds[E.rounds.length - 1];
+  const n = E.divers.filter(d => d.r[rd.key]).length;
+  return `<span class="mr-what" title="Compare everyone with the score at one place"><label for="mrCutPlace">What-if line</label>
+    <select id="mrCutPlace" class="hp-input"><option value="">off</option>${Array.from({ length: n }, (_, i) => i + 1).map(p => `<option value="${p}"${S.cut && S.cut.place === p ? ' selected' : ''}>${fPlace(p)}</option>`).join('')}</select>
+    ${E.rounds.length > 1 ? `<select id="mrCutRd" class="hp-input" aria-label="Round for the what-if line">${E.rounds.map(r => `<option value="${esc(r.key)}"${r.key === rd.key ? ' selected' : ''}>${esc(r.label)}</option>`).join('')}</select>` : ''}</span>`;
 }
 function rowHtml(E, C, d, i, cut) {
   const tr = `<tr data-r="${i}" class="${d.lastIdx < E.rounds.length - 1 ? 'out' : ''}${cut ? ' cut' : ''}">${C.map(c => {
@@ -403,11 +455,12 @@ function detailHtml(E, d) {
         <tr class="mr-dsum"><td></td><td class="t">Round</td>${hasV ? '<td></td>' : ''}<td></td><td>${ddSum.toFixed(1)}</td>${hasJ ? '<td></td>' : ''}<td></td><td>${f2(tot)}</td></tr></tbody></table></div>`;
     }).join('');
   const hand = S.meet.src === 'hand';
-  const cit = hand || E.sync ? '' : `<div class="mr-fix"><b>Citizenship:</b> ${st ? (st.citizenship === 'us' ? 'U.S. citizen' : 'Not eligible') + ` <span class="mr-sub">(${esc(st.changed_by || 'staff')}, ${esc(String(st.changed_at || '').slice(0, 10))}${st.note ? ': ' + esc(st.note) : ''})</span>` : 'Not verified'}
+  const cit = hand || E.sync ? '' : `<div class="mr-fix"><b>Citizenship:</b> ${st ? (st.citizenship === 'us' ? 'U.S. citizen' : 'Not eligible') + ` <span class="mr-sub">(${esc(String(st.changed_at || '').slice(0, 10))}${st.note ? ': ' + esc(st.note) : ''})</span>` : 'Not verified'}
      <button type="button" class="mr-link" data-cit="us">Mark U.S. citizen</button> <button type="button" class="mr-link" data-cit="not_eligible">Mark not eligible</button>${st ? ' <button type="button" class="mr-link" data-cit="clear">Clear</button>' : ''}</div>`;
   const c = d.noPlace && !hand ? corrFor(E.id, d.last.key, d.id.split('+')[0]) : null;
   const fix = d.noPlace && !hand ? `<div class="mr-fix"><b>No place in the ${esc(d.last.label.toLowerCase())}.</b> DiveMeets published this result without a place, usually because it was an exhibition entry. ${c ? `<b>Corrected: counts as a placed result</b> <span class="mr-sub">(${esc(c.changed_by || 'staff')}, ${esc(String(c.changed_at || '').slice(0, 10))}${c.note ? ': ' + esc(c.note) : ''})</span> <button type="button" class="mr-link" data-uncorr="${esc(c.id)}">Undo</button>` : `<button type="button" class="mr-link" data-corr="1">Correct: count this result</button>`} Official places stay as printed; lists that use this result recalculate.</div>` : '';
-  return `<div class="mr-detail">${fix}${cit}${dives}</div>`;
+  const ae = hand ? '' : `<div class="mr-fix"><a class="mr-link" href="../athlete-evaluation/#view=divelog&a=${encodeURIComponent(d.id.split('+')[0])}">${esc(d.name)}: every dive on file and head to head, in Athlete Evaluation →</a></div>`;
+  return `<div class="mr-detail">${fix}${cit}${ae}${dives}</div>`;
 }
 async function loadDives(E, d) {
   const key = E.id + '|' + d.id;
@@ -466,7 +519,6 @@ async function setCitizenship(d, v) {
 async function refreshOverlays() {
   await loadOverlays(S.meet);
   if (S.meet) { const cur = S.cur, open = S.open; S.events = S.events.length ? buildEventsAgain() : S.events; S.cur = cur; S.open = open; renderEvent(); }
-  if (!$('vTrials').hidden) renderTrials();
 }
 function buildEventsAgain() {
   for (const E of S.events) for (const d of E.divers) d.corrected = d.noPlace && !!corrFor(E.id, d.last.key, d.id.split('+')[0]);
@@ -490,10 +542,6 @@ const tsv = (M) => M.map(r => r.join('\t')).join('\n');
 const csv = (M) => M.map(r => r.map(v => /[",\n]/.test(v) ? '"' + String(v).replace(/"/g, '""') + '"' : v).join(',')).join('\n');
 const fileSafe = (s) => String(s).replace(/[\\/?*[\]:"<>|]/g, '').trim();
 function download(name, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
-function loadXlsx() {
-  if (window.XLSX) return Promise.resolve(window.XLSX);
-  return new Promise((ok, bad) => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'; s.onload = () => ok(window.XLSX); s.onerror = () => bad(new Error('Excel library did not load')); document.head.appendChild(s); });
-}
 async function allDives() {
   try {
     if (S.meet.src === 'hand') return (await nq(`SELECT event_name AS event_id, round_label, diver_name, NULL AS diver2_name, NULL AS team_name, dive_order, dive_number, optional_voluntary, height, dd, judges AS judges_scores, net_score, score
@@ -503,168 +551,37 @@ async function allDives() {
       WHERE s.meet_id = $1 ORDER BY s.event_id, s.result_set_id, s.diver_name, s.dive_order`, [S.meet.id])).rows;
   } catch (e) { return []; }
 }
-async function downloadXlsx() {
+function fmtOf(c) {
+  if (c.k === 'name' || c.k === 'team') return 'text';
+  if (c.k === 'place' || c.k.startsWith('p:')) return undefined; // whole numbers unless a tie or NP is in the column
+  if (c.k.startsWith('d:') || c.k === 'cd') return '0.0';
+  return '0.00';
+}
+function eventSheet(E, all) {
+  const C = all ? columnsAll(E) : columns(E), R = all ? E.divers : rowsOf(E);
+  const ck = checks(E).map(t => String(t).replace(/<[^>]+>/g, ''));
+  return { name: E.title, title: E.title, subtitle: S.meet.name + ' · ' + S.meet.year + (S.meet.src === 'hand' ? ' · entered from the official PDFs' : '') + (inProgress(S.meet) ? ' · not complete yet' : ''),
+    header: C.map(c => (c.rd ? c.rd.label + ' ' : c.g === 'gt' ? 'Official ' : c.g === 'gw' ? 'What-if ' : '') + c.h),
+    rows: R.map(d => C.map(c => val(c, d))),
+    cols: C.map(c => ({ fmt: fmtOf(c) })),
+    notes: ['NP = no place in that round, as published (exhibition entries show this way); NP* = a staff correction counts it.', ...ck] };
+}
+async function downloadXlsx(only) {
   try {
-    const X = await loadXlsx(); const wb = X.utils.book_new(); const used = new Set();
-    for (const E of S.events) {
-      const M = matrix(E, true).map(r => r.map(v => (v !== '' && /^-?\d+(\.\d+)?$/.test(v)) ? Number(v) : v));
-      let n = fileSafe(E.title).slice(0, 31) || 'Event'; let k = 2; while (used.has(n)) n = (fileSafe(E.title).slice(0, 28) + ' ' + k++); used.add(n);
-      X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet([[S.meet.name + ' · ' + E.title], [], ...M]), n);
-    }
-    // Every dive at the meet on one sheet, so staff can filter and pivot it.
+    const sheets = (only != null ? [S.events[only]] : S.events).map(E => eventSheet(E, only == null));
+    // Every dive on one sheet, so staff can filter and pivot it.
     const D = await allDives();
-    if (D.length) {
-      const evTitle = Object.fromEntries(S.events.map(E => [E.id, E.title]));
-      const rdLabel = {}; S.events.forEach(E => E.rounds.forEach(rd => { rdLabel[E.id + '|' + rd.key] = rd.label; }));
-      const head = ['Event', 'Round', 'Diver', 'Partner', 'Club', 'Dive #', 'Dive', 'V/O', 'Height', 'D.D.', 'Judges', 'Net', 'Dive score'];
-      const rows = D.map(x => [evTitle[x.event_id] || x.event_id, x.round_label || rdLabel[x.event_id + '|' + x.result_set_id] || x.result_set_id, x.diver_name, x.diver2_name || '', x.team_name || '',
-        num(x.dive_order), undouble(x.dive_number), x.optional_voluntary || '', undouble(x.height), num(x.dd), judgesText(x.judges_scores), num(x.net_score), num(x.score)]);
-      X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet([[S.meet.name + ' · every dive'], [], head, ...rows]), 'All dives');
-    }
-    X.writeFile(wb, fileSafe(S.meet.name) + ' results.xlsx');
+    const evTitle = Object.fromEntries(S.events.map(E => [E.id, E.title]));
+    const keep = only != null ? new Set([S.events[only].id]) : null;
+    const rdLabel = {}; S.events.forEach(E => E.rounds.forEach(rd => { rdLabel[E.id + '|' + rd.key] = rd.label; }));
+    const DD = D.filter(x => !keep || keep.has(String(x.event_id)));
+    if (DD.length) sheets.push({ name: only != null ? 'Dives' : 'All dives', title: (only != null ? S.events[only].title : S.meet.name) + ': every dive', subtitle: S.meet.name + ' · ' + S.meet.year,
+      header: ['Event', 'Round', 'Diver', 'Partner', 'Club', 'Dive #', 'Dive', 'V/O', 'Height', 'D.D.', 'Judges', 'Net', 'Dive score'],
+      cols: [{ fmt: 'text' }, { fmt: 'text' }, { fmt: 'text' }, { fmt: 'text' }, { fmt: 'text' }, { fmt: 'int' }, { fmt: 'text' }, { fmt: 'text' }, { fmt: 'text' }, { fmt: '0.0' }, { fmt: 'text' }, { fmt: '0.00' }, { fmt: '0.00' }],
+      rows: DD.map(x => [evTitle[x.event_id] || x.event_id, x.round_label || rdLabel[x.event_id + '|' + x.result_set_id] || x.result_set_id, x.diver_name, x.diver2_name || '', x.team_name || '',
+        num(x.dive_order), undouble(x.dive_number), x.optional_voluntary || '', undouble(x.height), num(x.dd), judgesText(x.judges_scores), num(x.net_score), num(x.score)]) });
+    await window.USADX.xlsx(S.meet.name + (only != null ? ' ' + S.events[only].title : ' results'), sheets);
   } catch (e) { toast('Could not build the Excel file: ' + e.message); }
-}
-
-/* ================= Olympic Trials list =================
-   Rule: LA28 Preliminary Notice, amended 24 Nov 2026. Qualifying meets 2026
-   USA Diving Nationals and 2026 Winter Nationals, by official final results.
-   Individual: top 12 eligible U.S. citizens per Olympic event; foreign divers
-   do not count; a diver already qualified still takes a place.
-   Synchro: top 3 eligible U.S. teams per Olympic synchro event.
-   A meet comes from the results database when it is there, otherwise from
-   results entered by hand (matched by meet name). */
-const TRIALS_MEETS = [
-  { group: 'USA Diving Nationals', year: 2026, label: '2026 Nationals', hand: /^2026 USA Diving (Summer )?National(s| Championships)$/i },
-  { group: 'USA Diving Winter Nationals', year: 2026, label: '2026 Winter Nationals', hand: /^2026 USA Diving Winter National(s| Championships)$/i }];
-const OLY = [['Male', '3m', "Men's 3m"], ['Male', 'Platform', "Men's Platform"], ['Female', '3m', "Women's 3m"], ['Female', 'Platform', "Women's Platform"]];
-const OLY_SYN = [['Male', 'Synchronized 3m', "Men's synchro 3m"], ['Male', 'Synchronized Platform', "Men's synchro platform"],
-  ['Female', 'Synchronized 3m', "Women's synchro 3m"], ['Female', 'Synchronized Platform', "Women's synchro platform"]];
-const normName = (n) => String(n || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z]/g, '');
-// Hand-entered event names look like "Senior Women 3m" or "Synchronized Men Platform".
-function parseHandEvent(ev) {
-  const e = String(ev || ''); const sync = /synchro/i.test(e);
-  const gender = /\b(women|girls|female)\b/i.test(e) ? 'Female' : /\b(men|boys|male)\b/i.test(e) ? 'Male' : null;
-  const base = /platform|10m|\b10\b/i.test(e) ? 'Platform' : /3m|3 m/i.test(e) ? '3m' : /1m|1 m/i.test(e) ? '1m' : null;
-  return { gender, discipline: base && (sync ? 'Synchronized ' + base : base), sync, senior: !/junior|\b1[0-9]-|age/i.test(e) };
-}
-let TR = null;
-async function loadTrials() {
-  const r = await nq(`SELECT meet_id, meet_name, competition_group, meet_year, event_id, result_set_id, round_stage, diver_id, diver_name, diver2_id, diver2_name, team_name, place, posted_score, gender, discipline, is_synchronized
-    FROM core.result_phases WHERE meet_year = 2026 AND competition_group IN ('USA Diving Nationals','USA Diving Winter Nationals')
-      AND discipline IN ('3m','Platform','Synchronized 3m','Synchronized Platform') AND event_level IN ('Senior','Senior/Open')`);
-  const rows = r.rows.map(x => ({ ...x, src: 'neon' }));
-  // Name -> diver id from the database, so a hand-entered diver lines up with the same diver at a scraped meet.
-  const idByName = {}; rows.forEach(x => { idByName[normName(x.diver_name)] = String(x.diver_id); if (x.diver2_id) idByName[normName(x.diver2_name)] = String(x.diver2_id); });
-  const hid = (n) => idByName[normName(n)] || ('hand:' + normName(n));
-  const meetsWithDb = new Set(rows.map(x => x.competition_group));
-  const handMeets = S.meets.filter(m => m.src === 'hand' && TRIALS_MEETS.some(t => t.year === m.year && t.hand.test(m.name) && !meetsWithDb.has(t.group)));
-  const hand = [];
-  for (const m of handMeets) {
-    const t = TRIALS_MEETS.find(t => t.year === m.year && t.hand.test(m.name));
-    const h = await nq(`SELECT event_name, round_label, round_order, place, diver_name, team_name, round_score, total_score
-      FROM hp_results.manual_results WHERE removed_at IS NULL AND meet_name = $1 AND meet_year = $2`, [m.name, String(m.year)]);
-    for (const x of h.rows) {
-      const pe = parseHandEvent(x.event_name);
-      if (!pe.gender || !pe.discipline || !pe.senior || pe.discipline === '1m') continue;
-      // A synchro pair is typed "Diver A / Diver B".
-      const [n1, n2] = pe.sync ? String(x.diver_name).split(/\s*[\/&]\s*/) : [x.diver_name, null];
-      hand.push({ src: 'hand', meet_id: m.id, meet_name: m.name, competition_group: t.group, meet_year: m.year, event_id: x.event_name,
-        result_set_id: String(x.round_order), round_stage: x.round_label, diver_id: hid(n1), diver_name: n1, diver2_id: n2 ? hid(n2) : null, diver2_name: n2,
-        team_name: x.team_name, place: /^\d+$/.test(String(x.place || '')) ? x.place : null, posted_score: x.total_score ?? x.round_score,
-        gender: pe.gender, discipline: pe.discipline, is_synchronized: pe.sync });
-    }
-  }
-  TR = rows.concat(hand);
-  const ids = [...new Set(rows.map(x => String(x.meet_id)))];
-  const c = ids.length && S.hpReady ? await nq(`SELECT meet_id, event_id, result_set_id, diver_id FROM hp_results.result_corrections WHERE removed_at IS NULL AND meet_id = ANY($1::text[])`, ['{' + ids.join(',') + '}']).catch(() => ({ rows: [] })) : { rows: [] };
-  TR.corr = new Set(c.rows.map(x => [x.meet_id, x.event_id, x.result_set_id, x.diver_id].join('|')));
-  if (S.hpReady && !Object.keys(S.status).length) await loadOverlays(null);
-}
-// Qualifiers at one meet for one event. Entrants are units: a diver, or a synchro pair.
-function trialsAt(tm, g, disc, take) {
-  const rows = TR.filter(x => x.competition_group === tm.group && +x.meet_year === tm.year && x.gender === g && x.discipline === disc);
-  const meetObj = S.meets.find(m => rows[0] && m.id === rows[0].meet_id) || S.meets.find(m => m.year === tm.year && (m.group === tm.group || (m.src === 'hand' && tm.hand.test(m.name))));
-  const wip = meetObj ? inProgress(meetObj) : false;
-  if (!rows.length) return { tm, held: false, wip, q: new Map() };
-  const rk = (x) => ROUND_RANK[x.round_stage] || 5;
-  const top = Math.max(...rows.map(rk));
-  // Both qualifying meets end in a final; without one the event is not finished, so nobody counts from it yet.
-  if (top < ROUND_RANK.Final) return { tm, held: true, unfinished: true, wip, q: new Map(), src: rows[0].src };
-  const unit = (x) => x.diver2_id ? [String(x.diver_id), String(x.diver2_id)].sort().join('+') : String(x.diver_id);
-  const by = new Map();
-  for (const x of rows) { const k = unit(x); const p = by.get(k); if (!p || rk(x) > rk(p)) by.set(k, x); }
-  // Official order: furthest round first, then the published place, then the total.
-  const order = [...by.entries()].sort(([, a], [, b]) => rk(b) - rk(a)
-    || (a.place != null && b.place != null ? num(a.place) - num(b.place) : (a.place != null ? -1 : b.place != null ? 1 : 0))
-    || (num(b.posted_score) ?? 0) - (num(a.posted_score) ?? 0));
-  const q = new Map(); let n = 0; const skipped = [];
-  for (const [k, x] of order) {
-    if (n >= take) break;
-    const placed = x.place != null || TR.corr.has([x.meet_id, x.event_id, x.result_set_id, x.diver_id].join('|'));
-    if (!placed) continue;
-    const ids = x.diver2_id ? [String(x.diver_id), String(x.diver2_id)] : [String(x.diver_id)];
-    if (ids.some(i => S.status[i]?.citizenship === 'not_eligible')) { skipped.push(k); continue; }
-    n++; q.set(k, { n, place: num(x.place), names: [x.diver_name, x.diver2_name].filter(Boolean), ids });
-  }
-  return { tm, held: true, wip, q, src: rows[0].src };
-}
-async function renderTrials() {
-  const V = $('vTrials');
-  if (!TR) {
-    V.innerHTML = '<div class="mr-loading">Reading the qualifying meets…</div>';
-    try { await loadTrials(); } catch (e) { V.innerHTML = `<div class="mr-err">Could not read results: ${esc(e.message)}</div>`; TR = null; return; }
-  }
-  const build = (defs, take) => defs.map(([g, disc, label]) => {
-    const meets = TRIALS_MEETS.map(tm => trialsAt(tm, g, disc, take));
-    const units = new Map(); meets.forEach(m => m.q.forEach((v, k) => units.set(k, v)));
-    // Show divers marked not eligible too, struck through, so the pass-down is visible.
-    TR.filter(x => x.gender === g && x.discipline === disc).forEach(x => {
-      const ids = x.diver2_id ? [String(x.diver_id), String(x.diver2_id)] : [String(x.diver_id)];
-      const k = ids.slice().sort().join('+');
-      if (!units.has(k) && ids.some(i => S.status[i]?.citizenship === 'not_eligible')) units.set(k, { names: [x.diver_name, x.diver2_name].filter(Boolean), ids, out: true });
-    });
-    const best = (k) => Math.min(...meets.map(m => m.q.get(k)?.n ?? 99));
-    const list = [...units.keys()].sort((a, b) => best(a) - best(b) || units.get(a).names[0].localeCompare(units.get(b).names[0]));
-    return { label, meets, list, units, count: list.filter(k => meets.some(m => m.q.has(k))).length, take };
-  });
-  const per = build(OLY, 12), syn = build(OLY_SYN, 3);
-  const meetNote = (m, sync) => {
-    if (!m.held) return `<div class="mr-sub">${esc(m.tm.label)}: ${sync ? 'no synchro results for this meet in the database or entered by hand.' : 'not in the results database and not entered by hand yet.'}</div>`;
-    if (m.unfinished) return `<div class="mr-sub"><span class="mr-tag">not complete</span> ${esc(m.tm.label)}: final not entered yet, so nobody is counted from this meet for this event.</div>`;
-    return `${m.src === 'hand' ? `<div class="mr-sub">${esc(m.tm.label)}: entered by hand${m.wip ? ' <span class="mr-tag">not complete</span>' : ''}.</div>` : ''}`;
-  };
-  const citCell = (u) => u.ids.map((id, i) => { const st = S.status[id]; return `<button type="button" class="mr-link" data-trcit="${esc(id)}" data-nm="${esc(u.names[i] || '')}">${st ? (st.citizenship === 'us' ? 'U.S.' : 'Not eligible') : 'Not verified'}</button>`; }).join('<br>');
-  const card = (p, sync) => `<div class="mr-card"><h3>${esc(p.label)} · ${p.count} qualified</h3>
-      ${p.meets.map(m => meetNote(m, sync)).join('')}
-      ${p.list.length ? `<div class="mr-tw"><table><thead><tr><th class="t">${sync ? 'Team' : 'Diver'}</th>${p.meets.map(m => `<th>${esc(m.tm.label.replace('2026 ', ''))}</th>`).join('')}<th class="t">Citizenship</th></tr></thead><tbody>${p.list.map(k => {
-        const u = p.units.get(k), out = u.out || u.ids.some(i => S.status[i]?.citizenship === 'not_eligible');
-        return `<tr class="${out ? 'out' : ''}"><td class="t">${esc(u.names.join(' / '))}</td>${p.meets.map(m => `<td>${m.held && !m.unfinished ? (m.q.get(k) ? m.q.get(k).n : '–') : ''}</td>`).join('')}<td class="t">${citCell(u)}</td></tr>`;
-      }).join('')}</tbody></table></div>` : ''}</div>`;
-  V.innerHTML = `<div class="mr-evhead"><h2>Olympic Trials qualifying list</h2><div class="mr-btns"><button type="button" class="btn btn-sm btn-primary" id="mrTrCsv">CSV</button></div></div>
-    <div class="mr-checks"><b>Provisional staff check, not a selection decision.</b> Rule from the <a href="${esc(window.MR_CRITERIA[0].u)}" target="_blank" rel="noopener">LA28 Preliminary Notice, amended 24 Nov 2026</a>: at 2026 Nationals and 2026 Winter Nationals, by official final results, the top 12 eligible U.S. citizens in each individual Olympic event and the top 3 eligible U.S. synchro teams in each synchro Olympic event. Results without a place (exhibition entries) are skipped unless staff corrected them. Citizenship is mostly not on file: "not verified" divers are counted; marking a diver not eligible passes the place down at that meet. A synchro team is the pair as entered.</div>
-    <h3 class="mr-sec">Individual events · top 12</h3>
-    <div class="mr-cards">${per.map(p => card(p, false)).join('')}</div>
-    <h3 class="mr-sec">Synchro events · top 3 teams</h3>
-    <div class="mr-cards">${syn.map(p => card(p, true)).join('')}</div>
-    <p class="mr-note">Numbers are each diver's or team's qualifying position among counted entries at that meet. Click a citizenship value to change it; the change asks for your name and a reason and applies at every meet.</p>`;
-  $('mrTrCsv').onclick = () => {
-    const M = [['Event', 'Diver or team', ...TRIALS_MEETS.map(t => t.label + ' position'), 'Citizenship']];
-    per.concat(syn).forEach(p => p.list.forEach(k => { const u = p.units.get(k);
-      M.push([p.label, u.names.join(' / '), ...p.meets.map(m => !m.held ? 'not held' : m.unfinished ? 'not complete' : (m.q.get(k)?.n ?? '')), u.ids.map(i => S.status[i] ? S.status[i].citizenship : 'not verified').join(' / ')]); }));
-    download('Olympic Trials qualifying list (provisional).csv', new Blob([csv(M.map(r => r.map(String)))], { type: 'text/csv' }));
-  };
-  V.querySelectorAll('[data-trcit]').forEach(b => b.onclick = () => {
-    const d = { id: b.dataset.trcit, name: b.dataset.nm }, cur = S.status[d.id]?.citizenship;
-    setCitizenship(d, cur == null ? 'us' : cur === 'us' ? 'not_eligible' : 'clear');
-  });
-}
-
-/* ================= Criteria ================= */
-function renderCriteria() {
-  $('vCriteria').innerHTML = `<div class="mr-evhead"><h2>Selection criteria on file</h2></div>
-    <div class="mr-cards">${window.MR_CRITERIA.map(c => `<div class="mr-card"><h3>${esc(c.t)}</h3><div class="mr-flow"><span class="mr-rchip">${esc(c.st)}</span><span class="mr-rchip ${/^Comp/.test(c.calc) ? 'g0' : /^Part/.test(c.calc) ? 'g1' : 'g2'}">${esc(c.calc)}</span></div>
-      <div class="mr-sub">${esc(c.d)}</div><ul>${c.r.map(x => `<li>${esc(x)}</li>`).join('')}</ul><a href="${esc(c.u)}" target="_blank" rel="noopener">Published document</a></div>`).join('')}</div>
-    <p class="mr-note">Read from the <a href="https://usadiving.org/events/international-team-selection-procedures" target="_blank" rel="noopener">USA Diving International Team Selection Procedures page</a> on 13 Dec 2026. The documents are the authority. A list is computed only from a rule written in a published document; discretionary factors are listed, never scored.</p>`;
 }
 
 /* ================= Enter results by hand ================= */
@@ -718,39 +635,43 @@ function renderEnter() {
 /* ================= Events & wiring ================= */
 function show(view) {
   document.querySelectorAll('#mrViews .hp-tab').forEach(b => b.classList.toggle('active', b.dataset.view === view));
-  for (const [v, id] of [['meet', 'vMeet'], ['trials', 'vTrials'], ['criteria', 'vCriteria'], ['enter', 'vEnter']]) $(id).hidden = v !== view;
-  if (view === 'trials') renderTrials();
-  if (view === 'criteria') renderCriteria();
+  for (const [v, id] of [['meet', 'vMeet'], ['enter', 'vEnter']]) $(id).hidden = v !== view;
   if (view === 'enter' && !$('vEnter').innerHTML) renderEnter();
 }
 $('mrViews').addEventListener('click', e => { const b = e.target.closest('[data-view]'); if (b) show(b.dataset.view); });
 $('mrSearch').addEventListener('input', e => { S.q = e.target.value; renderMeetList(); });
 $('mrYears').addEventListener('click', e => { const b = e.target.closest('[data-y]'); if (!b) return; S.year = b.dataset.y === 'all' ? 'all' : +b.dataset.y; renderYears(); renderMeetList(); });
+$('mrTypes').addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (!b) return; S.typ = b.dataset.t; renderTypes(); renderMeetList(); });
 $('mrOther').checked = S.other;
 $('mrOther').addEventListener('change', e => { S.other = e.target.checked; try { localStorage.setItem('mr_other', S.other ? '1' : '0'); } catch (x) {} renderMeetList(); });
 $('mrMeetList').addEventListener('click', e => { const b = e.target.closest('[data-meet]'); if (b) openMeet(b.dataset.meet); });
 $('mrMeetHead').addEventListener('click', e => { if (e.target.id === 'mrXlsx') downloadXlsx(); if (e.target.id === 'mrStatus') setMeetStatus(S.meet, inProgress(S.meet) ? 'complete' : 'in_progress'); });
-$('mrEvents').addEventListener('click', e => { const b = e.target.closest('[data-ev]'); if (!b) return; S.cur = +b.dataset.ev; S.sort = null; S.sel = null; S.open = null; renderMeet(); });
+$('mrEvents').addEventListener('click', e => { const b = e.target.closest('[data-ev]'); if (!b) return; S.cur = +b.dataset.ev; S.sort = null; S.sel = null; S.open = null; S.cut = null; renderMeet(); });
 const EV = $('mrEvent');
+EV.addEventListener('change', e => {
+  if (e.target.id === 'mrCutPlace') { const p = +e.target.value; S.cut = p ? { place: p, rd: (S.cut && S.cut.rd) || (document.getElementById('mrCutRd') || {}).value } : null; renderEvent(); }
+  if (e.target.id === 'mrCutRd') { S.cut = { place: (S.cut && S.cut.place) || 0, rd: e.target.value }; if (!S.cut.place) S.cut = { ...S.cut, place: 0 }; renderEvent(); }
+});
 EV.addEventListener('click', e => {
   const E = S.events[S.cur]; if (!E) return;
   const t = e.target;
   if (t.closest('[data-tog]')) { const k = t.closest('[data-tog]').dataset.tog; S.show[k] = S.show[k] === false; S.sel = null; renderEvent(); return; }
   if (t.closest('[data-sort]')) { const k = t.closest('[data-sort]').dataset.sort; S.sort = S.sort && S.sort.k === k ? (S.sort.d > 0 ? { k, d: -1 } : null) : { k, d: 1 }; S.sel = null; renderEvent(); return; }
   if (t.id === 'mrCopy') { copyText(tsv(matrix(E, false)), 'Table copied. Paste it into Excel or an email.'); return; }
-  if (t.id === 'mrCsv') { download(fileSafe(S.meet.name + ' ' + E.title) + '.csv', new Blob([csv(matrix(E, false))], { type: 'text/csv' })); return; }
+  if (t.id === 'mrXlsxEv') { downloadXlsx(S.cur); return; }
+  if (t.id === 'mrCsv') { const M = matrix(E, false); window.USADX.csv(S.meet.name + ' ' + E.title, M[0], M.slice(1)); return; }
   const d = S.open && E.divers.find(x => x.id === S.open);
   if (d && t.closest('[data-cit]')) { setCitizenship(d, t.closest('[data-cit]').dataset.cit); return; }
   if (d && t.closest('[data-corr]')) {
     askReason('Count this result', `${d.name}, ${E.title}, ${d.last.label}. DiveMeets gave no place; this counts the result in lists such as the Trials list.`, async (w, y) => {
       await nq(`INSERT INTO hp_results.result_corrections (meet_id, event_id, result_set_id, diver_id, diver_name, correction, note, changed_by) VALUES ($1,$2,$3,$4,$5,'counts_as_placed',$6,$7)`, [S.meet.id, E.id, d.last.key, d.id.split('+')[0], d.name, y || null, w]);
-      TR = null; await refreshOverlays(); toast('Saved.');
+      await refreshOverlays(); toast('Saved.');
     });
     return;
   }
   if (d && t.closest('[data-uncorr]')) {
     const id = t.closest('[data-uncorr]').dataset.uncorr;
-    askReason('Undo correction', 'The result goes back to no place, as published.', async (w) => { await nq('UPDATE hp_results.result_corrections SET removed_at = now(), removed_by = $2 WHERE id = $1', [id, w]); TR = null; await refreshOverlays(); toast('Correction removed.'); });
+    askReason('Undo correction', 'The result goes back to no place, as published.', async (w) => { await nq('UPDATE hp_results.result_corrections SET removed_at = now(), removed_by = $2 WHERE id = $1', [id, w]); await refreshOverlays(); toast('Correction removed.'); });
   }
 });
 EV.addEventListener('mousedown', e => {

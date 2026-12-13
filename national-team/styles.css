@@ -39,3 +39,22 @@
   .nt-notes { padding-left: 30px; padding-right: 12px; }
   #ntCsv { width: 100%; }
 }
+/* ── Team Selection views ─────────────────────────────────── */
+.sel-wip { background: var(--status-replace-bg); border: 1px solid var(--status-replace-border); border-left: 3px solid var(--status-replace); border-radius: var(--radius); padding: 8px 12px; margin: 0 0 12px; font: 400 12.5px/1.5 var(--font-ui); color: var(--ink-2); }
+.sel-table td { vertical-align: top; }
+.sel-q { font: 400 12.5px/1.45 var(--font-ui); margin-bottom: 3px; }
+.sel-q b { color: var(--brand-blue); font-weight: 600; }
+.sel-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 14px; margin: 10px 0 18px; }
+.sel-card { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--brand-pool); border-radius: var(--radius-md); padding: 12px 14px; min-width: 0; }
+.sel-card h3 { font: 700 18px/1.15 var(--font-display); text-transform: uppercase; letter-spacing: .02em; color: var(--brand-blue); margin: 0 0 6px; }
+.sel-card ul { padding-left: 18px; margin: 8px 0; font: 400 12.5px/1.5 var(--font-ui); color: var(--ink-2); }
+.sel-note { margin: 2px 0 6px; font-size: 12px; }
+.sel-calc { display: inline-block; margin: 6px 0 2px; font: 600 11.5px/1 var(--font-ui); padding: 5px 9px; border-radius: 999px; background: rgba(0,154,199,.12); color: #00618a; }
+.sel-out td { color: var(--ink-4); text-decoration: line-through; }
+.sel-outtxt { color: var(--brand-red); }
+.sel-when { white-space: nowrap; font-family: var(--font-mono); font-size: 12px; }
+.nt-cit { background: none; border: 0; padding: 0; color: var(--brand-pool); font: 600 12px var(--font-ui); cursor: pointer; text-decoration: underline; }
+.nt-cit:hover { color: var(--brand-blue); }
+
+.sel-batch { max-height: 320px; overflow: auto; margin-top: 6px; font-size: 12.5px; line-height: 1.6; }
+.sel-table td details summary, #selHistory details summary { cursor: pointer; }

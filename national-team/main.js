@@ -58,7 +58,7 @@ const evKey = (g, d) => g + '|' + d;
 const EV_LABEL = Object.fromEntries([...EVENTS, ...SYNC_EVENTS].map(e => [evKey(e.gender, e.discipline), e.label]));
 const SYNC_PCT = 0.97;   // "within 3% of the winning team's finals score"
 
-const state = { rows: [], model: null, filter: '', view: 'roster' };
+const state = { rows: [], model: null, filter: '', view: 'all' };
 
 /* ── Data ─────────────────────────────────────────────────── */
 // The 2025 Winter Nationals results on file name one diver per synchro team. Partners below are read from the
@@ -110,7 +110,25 @@ async function loadRows() {
     posted: num(x.posted_score), list: num(x.phase_score_from_dives), nd: num(x.phase_dive_count),
     sync: x.is_synchronized === true || x.is_synchronized === 't' || /^Synchro/.test(x.discipline),
     id2: x.diver2_id ? String(x.diver2_id) : null, name2: x.diver2_name || null, team2: x.team2_name || '',
-  })).map(fillPartner);
+  })).map(fillPartner).concat(await handRows());
+}
+// Meets in the window that the results database does not have yet but staff entered from the official PDFs
+// (shared/hp-results-data.js). Such a meet counts like any other; while it is marked not complete, results from it are provisional.
+async function handRows() {
+  if (!window.HPR) return [];
+  try {
+    const rows = await window.HPR.loadRows();
+    const out = [];
+    for (const s of SEQUENCE) {
+      if (s.id) continue;
+      const m = window.HPR.MEETS.find(x => x.year === s.year && (s.kind === 'W') === /Winter/.test(x.group));
+      if (!m || m.src !== 'hand') continue;
+      s.id = 'hand-' + m.key; s.held = true; s.wip = m.wip; s.fromPdf = true;
+      for (const x of rows) if (x.meet === m.key && x.discipline !== '1m') out.push({ meet: s.id, gender: x.gender, discipline: x.discipline, round: x.round, place: x.place,
+        id: x.id, name: x.name, team: x.team, posted: x.posted, list: null, nd: null, sync: x.sync, id2: x.id2, name2: x.name2, team2: '' });
+    }
+    return out;
+  } catch (e) { return []; }
 }
 
 /* ── Rules ────────────────────────────────────────────────── */
@@ -318,6 +336,7 @@ function renderNotes(M) {
   if (M.unplaced.length) items.push(`<li><b>${M.unplaced.length} finalist${M.unplaced.length === 1 ? ' was' : 's were'} not given a place</b> in the official results and ${M.unplaced.length === 1 ? 'is' : 'are'} not counted: ${M.unplaced.map(u => `${esc(u.name)} (${esc(u.event)}, ${esc(u.meetName)})`).join('; ')}. DiveMeets lists each as an exhibition entry (EXHB), so the official places already skip them and the next diver moves up. DiveMeets does not give the reason.</li>`);
   const pc = (v) => isNum(v) ? (v * 100).toFixed(1) + '%' : 'n/a';
   if (M.notes.reading.length) items.push(`<li><b>The 3% synchro rule gives two answers for ${M.notes.reading.length === 1 ? 'one team' : M.notes.reading.length + ' teams'}</b>, depending on whether "finals score" means the score in the official final results (preliminary plus final) or the final-round list alone. ${M.notes.reading.map(r => `${esc(r.team)} (${esc(r.event)}, ${esc(r.meet)}): ${pc(r.pctTotal)} of the winner on the official final score, ${pc(r.pctList)} on the final-round list. ${r.onlyThisWay.length ? esc(r.onlyThisWay.join(' and ')) + (r.onlyThisWay.length === 1 ? ' is' : ' are') + ' on the team only if the official final score is the reading.' : 'Both divers are on the team another way.'}`).join(' ')} Not counted until the reading is confirmed.</li>`);
+  SEQUENCE.filter(m => m.fromPdf).forEach(m => items.push(`<li><b>${esc(m.name)}</b> is counted from results entered from the official DiveMeets PDFs${m.wip ? ', and the meet is not complete yet, so places from it are provisional and events without a final count nobody' : ''}.</li>`));
   items.push(`<li><b>Not checked here:</b> membership, SafeSport, Code of Conduct and National Team Agreement standing; eligibility to represent the United States; and the three HPS transition groups, whose lists are not on file. 1-meter is not an Olympic event and earns no status.</li>`);
   items.push(`<li><b>Pre-qualified entry:</b> everyone on this list is pre-qualified to enter Nationals and Winter Nationals in the events of their choice while their term runs. Use the download to check DiveMeets' pre-qualified list.</li>`);
   $('ntNotesBody').innerHTML = `<ul class="nt-notes">${items.join('')}</ul>`;
@@ -328,20 +347,29 @@ function renderAll() {
   renderKpis(M); renderRoster(M); renderWatch(M); renderGrid(M); renderSynchro(M); renderNotes(M);
 }
 
+function ntTable() {
+  const M = state.model;
+  return { header: ['Athlete', 'DiveMeets ID', 'Club', 'Pathway', 'Qualified by', 'Last qualifying meet', 'Valid through'],
+    rows: M.members.map(a => [a.name, a.id, a.team, a.paths.join('; '), a.quals.map(x => `${x.text} (${SEQUENCE[x.mi].name})`).join('; '), a.lastQual, a.expiry.name]) };
+}
 function downloadCsv() {
-  const M = state.model; if (!M) return;
-  const q = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-  const lines = [['Athlete', 'DiveMeets ID', 'Club', 'Pathway', 'Qualified by', 'Last qualifying meet', 'Valid through'].map(q).join(',')];
-  for (const a of M.members) lines.push([a.name, a.id, a.team, a.paths.join('; '), a.quals.map(x => `${x.text} (${SEQUENCE[x.mi].name})`).join('; '), a.lastQual, a.expiry.name].map(q).join(','));
-  const blob = new Blob([lines.join('\r\n')], { type: 'text/csv' });
-  const aEl = document.createElement('a'); aEl.href = URL.createObjectURL(blob); aEl.download = 'national-team-check.csv'; aEl.click();
-  setTimeout(() => URL.revokeObjectURL(aEl.href), 2000);
+  if (!state.model) return; const t = ntTable();
+  window.USADX.csv('National Team check', t.header, t.rows);
+}
+async function downloadXlsx() {
+  if (!state.model) return; const t = ntTable();
+  try {
+    await window.USADX.xlsx('National Team check', [{ name: 'National Team', title: 'National Team: who is on it and why', subtitle: 'National Team Selection Criteria (FINAL 2025) · from official results', header: t.header, rows: t.rows,
+      cols: [{ w: 24, fmt: 'text' }, { w: 12, fmt: 'text' }, { w: 26, fmt: 'text' }, { w: 22, fmt: 'text' }, { w: 60, fmt: 'text' }, { w: 30, fmt: 'text' }, { w: 30, fmt: 'text' }] }]);
+  } catch (e) { if (window.USAD && USAD.toast) USAD.toast(e.message); }
 }
 
 function setView(v) {
   state.view = v;
   document.querySelectorAll('#ntViews .hp-tab').forEach(b => { const on = b.dataset.view === v; b.classList.toggle('active', on); b.setAttribute('aria-selected', on); });
   document.querySelectorAll('.nt-view').forEach(s => { s.hidden = s.dataset.view !== v; });
+  const ntv = ['roster', 'watch', 'results', 'synchro'].includes(v);
+  document.querySelectorAll('.nt-only').forEach(el => { el.hidden = !ntv; });
   try { history.replaceState(null, '', '#view=' + v); } catch (e) { /* ignore */ }
 }
 
@@ -349,6 +377,7 @@ async function boot() {
   document.querySelectorAll('#ntViews .hp-tab').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
   $('ntFilter').addEventListener('input', (e) => { state.filter = e.target.value; renderRoster(state.model); });
   $('ntCsv').addEventListener('click', downloadCsv);
+  $('ntXlsx').addEventListener('click', downloadXlsx);
   const m = /view=(\w+)/.exec(location.hash); if (m && document.querySelector(`.nt-view[data-view="${m[1]}"]`)) state.view = m[1];
   try {
     state.rows = await loadRows();

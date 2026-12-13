@@ -1773,6 +1773,47 @@ CREATE TABLE IF NOT EXISTS hp_results.manual_dives (
 );
 CREATE INDEX IF NOT EXISTS idx_hpr_mdives_meet ON hp_results.manual_dives(meet_name, meet_year);
 
+-- Selection list history: a dated copy of each selection list whenever it changes, with what changed.
+-- Written by Team Selection when the list it computes differs from the last copy on file.
+CREATE TABLE IF NOT EXISTS hp_results.list_snapshots (
+    id          BIGSERIAL PRIMARY KEY,
+    list_key    TEXT NOT NULL,            -- e.g. 'la28_trials'
+    list_hash   TEXT NOT NULL,
+    content     JSONB NOT NULL,           -- { event label: [ { names, ids, meets: {meet: position} } ] }
+    changes     JSONB,                    -- [ { event, added: [...], removed: [...] } ] against the previous copy
+    basis       TEXT,                     -- meets and status the list was computed from
+    created_at  TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_hpr_snap_key ON hp_results.list_snapshots(list_key, created_at DESC);
+
+-- Change log: every citizenship change, kept even when the setting is later changed or cleared.
+CREATE TABLE IF NOT EXISTS hp_results.change_log (
+    id          BIGSERIAL PRIMARY KEY,
+    table_name  TEXT NOT NULL,
+    action      TEXT NOT NULL,
+    diver_id    TEXT,
+    diver_name  TEXT,
+    old_value   TEXT,
+    new_value   TEXT,
+    note        TEXT,
+    changed_by  TEXT,
+    changed_at  TIMESTAMPTZ DEFAULT now()
+);
+CREATE OR REPLACE FUNCTION hp_results.log_athlete_status() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = hp_results, pg_temp AS $fn$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    INSERT INTO hp_results.change_log (table_name, action, diver_id, diver_name, old_value, new_value, note, changed_by)
+    VALUES ('athlete_status', 'clear', OLD.diver_id, OLD.diver_name, OLD.citizenship, NULL, NULL, NULL);
+    RETURN OLD;
+  END IF;
+  INSERT INTO hp_results.change_log (table_name, action, diver_id, diver_name, old_value, new_value, note, changed_by)
+  VALUES ('athlete_status', lower(TG_OP), NEW.diver_id, NEW.diver_name, CASE WHEN TG_OP = 'UPDATE' THEN OLD.citizenship END, NEW.citizenship, NEW.note, NEW.changed_by);
+  RETURN NEW;
+END $fn$;
+DROP TRIGGER IF EXISTS trg_hpr_athlete_status_log ON hp_results.athlete_status;
+CREATE TRIGGER trg_hpr_athlete_status_log AFTER INSERT OR UPDATE OR DELETE ON hp_results.athlete_status
+  FOR EACH ROW EXECUTE FUNCTION hp_results.log_athlete_status();
+
 -- Meet status: staff mark a meet "not complete yet" while results are still coming in.
 -- Keyed by meet name + year so it covers scraped and hand-entered meets alike.
 CREATE TABLE IF NOT EXISTS hp_results.meet_status (
@@ -1790,6 +1831,8 @@ BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'usad_app') THEN
     GRANT USAGE ON SCHEMA hp_results TO usad_app;
     GRANT SELECT, INSERT, UPDATE ON hp_results.athlete_status, hp_results.result_corrections, hp_results.manual_results, hp_results.meet_status, hp_results.manual_dives TO usad_app;
+    GRANT SELECT, INSERT ON hp_results.list_snapshots TO usad_app;
+    GRANT SELECT ON hp_results.change_log TO usad_app;
     GRANT DELETE ON hp_results.athlete_status TO usad_app;
     GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA hp_results TO usad_app;
   END IF;
