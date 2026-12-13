@@ -549,7 +549,7 @@ function advStartFromLines(lines) {
   if (o.problems.length) return { err: o.problems[0] };
   const text = lines.map(l => String(l.text || l || '')).join(' ');
   const dd = advStartDDs(lines);
-  return { meta: secs[0].meta, qual: /qualifier/i.test(text), rows: o.rows.map(r => { const x = dd[advKey(r.name)]; return { no: r.no, name: r.name, club: r.club, pair: !!r.pair, dd: x ? x.dd : null, nDives: x ? x.n : 0 }; }) };
+  return { meta: secs[0].meta, qual: /qualifier/i.test(text), rows: o.rows.map(r => { const x = dd[advKey(r.name)]; return { no: r.no, name: r.name, club: r.club, pair: !!r.pair, dd: x ? x.dd : null, nDives: x ? x.n : 0, below10: x ? x.low : 0 }; }) };
 }
 // The dive order prints each diver's list under their name: a row of dive
 // codes, then a row of DDs ("3.4 3.5 3.0 ..."). The DDs add up to the list DD.
@@ -559,12 +559,18 @@ function advStartDDs(lines) {
     const t = String(ln.text || ln || '').replace(/\s+/g, ' ').trim();
     if (!t) continue;
     if (annReadSheetTitle(t)) { cur = null; continue; }
-    if (/^\d\.\d(\s+\d\.\d)*$/.test(t)) {
-      if (cur) { cur.dd = Math.round((cur.dd + t.split(' ').reduce((a, v) => a + Number(v), 0)) * 10) / 10; cur.n += t.split(' ').length; }
+    // Platform lists print the height after each DD: "1.8 10m 2.8 10m ...".
+    if (/^\d\.\d(\s+(\d\.\d|\d{1,2}(\.\d)?\s?m))*$/i.test(t)) {
+      if (cur) {
+        const dds = t.match(/\b\d\.\d\b(?!\s?m)/gi) || [];
+        const hts = t.match(/\b\d{1,2}(?:\.\d)?\s?m\b/gi) || [];
+        cur.dd = Math.round((cur.dd + dds.reduce((a, v) => a + Number(v), 0)) * 10) / 10; cur.n += dds.length;
+        hts.forEach(h => { if (Number(h.replace(/[^\d.]/g, '')) < 10) cur.low++; });
+      }
       continue;
     }
     const d = annParseDiverLine(t);
-    if (d && !d.pair) { cur = out[advKey(d.name)] = { dd: 0, n: 0 }; }
+    if (d && !d.pair) { cur = out[advKey(d.name)] = { dd: 0, n: 0, low: 0 }; }
   }
   Object.keys(out).forEach(k => { if (!out[k].n) delete out[k]; });
   return out;
@@ -583,7 +589,7 @@ function advWatch(evId) {
   if (!ev || !s) return null;
   const A = advRead(), R = advRules(ev), reg = A.reg || {};
   const people = [];
-  s.rows.forEach(r => (r.pair ? r.name.split(/\s+and\s+/) : [r.name]).forEach(n => people.push({ name: n.trim(), club: r.club, key: advKey(n), dd: r.pair ? null : (r.dd == null ? null : r.dd) })));
+  s.rows.forEach(r => (r.pair ? r.name.split(/\s+and\s+/) : [r.name]).forEach(n => people.push({ name: n.trim(), club: r.club, key: advKey(n), dd: r.pair ? null : (r.dd == null ? null : r.dd), below10: r.below10 || 0 })));
   const tower = R.app === '10m' && !R.synchro;
   people.forEach(p => {
     p.st = advStatusOf(p.key);
@@ -630,7 +636,7 @@ function advWatchHTML(evId) {
   if (R.q) parts.push(line(`Already qualified (${W.pre.length})`, W.pre.length ? nm(W.pre, p => p.pre.sec) + '<div class="adv-hint">May dive; never take a spot.</div>' : '<span class="adv-hint">None on the qualified list.</span>'));
   if (W.tower) {
     const ageTxt = p => p.age != null ? 'AQUA ' + p.age + (p.ageRec && p.ageRec.src === 'csv' ? '?' : '') : 'Jr HP Squad';
-    const ddTxt = p => p.dd != null ? ' · DD ' + p.dd.toFixed(1) : '';
+    const ddTxt = p => p.dd != null ? ' · DD ' + p.dd.toFixed(1) + (p.below10 ? ` · ${p.below10} not from 10m` : '') : '';
     const low = R.dd != null ? W.jr.filter(p => p.dd != null && p.dd < R.dd - 1e-9) : [];
     const ok = W.jr.filter(p => !low.includes(p) && p.dd != null);
     const noDD = W.jr.filter(p => p.dd == null);
