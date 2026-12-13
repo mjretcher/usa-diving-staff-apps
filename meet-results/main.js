@@ -92,6 +92,7 @@ async function loadCatalog() {
     for (const x of m.rows) S.meets.push({ id: 'hand:' + x.meet_year + ':' + x.meet_name, name: x.meet_name, year: num(x.meet_year),
       cat: handCategory(x.meet_name), events: num(x.events), divers: null, src: 'hand' });
   } catch (e) { S.hpReady = false; }
+  S.meets.sort((a, b) => b.year - a.year);   // stable: hand-entered meets join their year, not the bottom of the list
   await loadMeetStatus();
   $('mrTopMeets').textContent = S.meets.filter(m => !OTHER.has(m.cat)).length;
   renderYears(); renderMeetList();
