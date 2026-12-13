@@ -1748,11 +1748,23 @@ CREATE TABLE IF NOT EXISTS hp_results.manual_results (
 );
 CREATE INDEX IF NOT EXISTS idx_hpr_manual_meet ON hp_results.manual_results(meet_name, meet_year);
 
+-- Meet status: staff mark a meet "not complete yet" while results are still coming in.
+-- Keyed by meet name + year so it covers scraped and hand-entered meets alike.
+CREATE TABLE IF NOT EXISTS hp_results.meet_status (
+    meet_name    TEXT NOT NULL,
+    meet_year    SMALLINT NOT NULL,
+    status       TEXT NOT NULL CHECK (status IN ('in_progress','complete')),
+    note         TEXT,
+    changed_by   TEXT,
+    changed_at   TIMESTAMPTZ DEFAULT now(),
+    PRIMARY KEY (meet_name, meet_year)
+);
+
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'usad_app') THEN
     GRANT USAGE ON SCHEMA hp_results TO usad_app;
-    GRANT SELECT, INSERT, UPDATE ON hp_results.athlete_status, hp_results.result_corrections, hp_results.manual_results TO usad_app;
+    GRANT SELECT, INSERT, UPDATE ON hp_results.athlete_status, hp_results.result_corrections, hp_results.manual_results, hp_results.meet_status TO usad_app;
     GRANT DELETE ON hp_results.athlete_status TO usad_app;
     GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA hp_results TO usad_app;
   END IF;
