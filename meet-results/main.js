@@ -90,10 +90,43 @@ async function loadCatalog() {
     const m = await nq(`SELECT meet_name, meet_year, COUNT(DISTINCT event_name) AS events, COUNT(*) AS n
       FROM hp_results.manual_results WHERE removed_at IS NULL GROUP BY 1,2 ORDER BY 2 DESC, 1`);
     for (const x of m.rows) S.meets.push({ id: 'hand:' + x.meet_year + ':' + x.meet_name, name: x.meet_name, year: num(x.meet_year),
-      cat: 'Entered by hand', events: num(x.events), divers: null, src: 'hand' });
+      cat: handCategory(x.meet_name), events: num(x.events), divers: null, src: 'hand' });
   } catch (e) { S.hpReady = false; }
+  await loadMeetStatus();
   $('mrTopMeets').textContent = S.meets.filter(m => !OTHER.has(m.cat)).length;
   renderYears(); renderMeetList();
+}
+
+// Hand-entered meets sit with the scraped meets of the same kind; anything unrecognised stays under "Entered by hand".
+function handCategory(name) {
+  const n = String(name || '');
+  if (/junior/i.test(n)) return /national/i.test(n) ? 'Junior Nationals' : 'Entered by hand';
+  if (/USA Diving.*(National|Olympic Trials|Trials Qualifier)/i.test(n)) return 'USA Diving championships';
+  if (/NCAA Div(ision)? I\b/i.test(n)) return 'NCAA Division I Championships';
+  if (/World Aquatics/i.test(n)) return 'World Aquatics';
+  return 'Entered by hand';
+}
+/* Meet status: staff can mark a meet as not complete yet (results still coming in). Keyed by name + year so it
+   works for scraped and hand-entered meets alike. */
+const mkey = (name, year) => String(year) + '|' + String(name);
+async function loadMeetStatus() {
+  S.mstatus = {};
+  if (!S.hpReady) return;
+  try {
+    const r = await nq(`SELECT meet_name, meet_year, status, note, changed_by, changed_at FROM hp_results.meet_status`);
+    for (const x of r.rows) S.mstatus[mkey(x.meet_name, x.meet_year)] = x;
+  } catch (e) { /* table not there yet */ }
+}
+const baseName = (m) => m.src === 'hand' ? m.name : m.name.replace(/ \(meet [^)]+\)$/, '');
+const statusOf = (m) => S.mstatus && S.mstatus[mkey(baseName(m), m.year)];
+const inProgress = (m) => statusOf(m)?.status === 'in_progress';
+function setMeetStatus(m, v) {
+  askReason(v === 'in_progress' ? 'Mark not complete yet' : 'Mark complete', `${m.name}. Shown on the meet and in the Olympic Trials list.`, async (w, y) => {
+    await nq(`INSERT INTO hp_results.meet_status (meet_name, meet_year, status, note, changed_by, changed_at) VALUES ($1,$2,$3,$4,$5, now())
+      ON CONFLICT (meet_name, meet_year) DO UPDATE SET status = EXCLUDED.status, note = EXCLUDED.note, changed_by = EXCLUDED.changed_by, changed_at = now()`,
+      [baseName(m), String(m.year), v, y || null, w]);
+    await loadMeetStatus(); renderMeetList(); renderMeet(); TR = null; toast('Saved.');
+  });
 }
 
 function renderYears() {
@@ -107,7 +140,7 @@ function renderMeetList() {
   $('mrMeetList').innerHTML = CATS.map(c => {
     const ms = list.filter(m => m.cat === c); if (!ms.length) return '';
     return `<div class="mr-cat"><div class="mr-cat-h">${esc(c)} <span>${ms.length}</span></div>${ms.map(m =>
-      `<button type="button" class="mr-meet${S.meet && S.meet.id === m.id ? ' on' : ''}" data-meet="${esc(m.id)}"><span class="mr-meet-n">${esc(m.name)}</span><span class="mr-meet-m">${m.year}${m.events ? ' · ' + m.events + ' events' : ''}</span></button>`).join('')}</div>`;
+      `<button type="button" class="mr-meet${S.meet && S.meet.id === m.id ? ' on' : ''}" data-meet="${esc(m.id)}"><span class="mr-meet-n">${esc(m.name)}</span><span class="mr-meet-m">${m.year}${m.events ? ' · ' + m.events + ' events' : ''}${m.src === 'hand' ? ' · by hand' : ''}${inProgress(m) ? ' <span class="mr-tag">not complete</span>' : ''}</span></button>`).join('')}</div>`;
   }).join('');
 }
 
@@ -133,7 +166,9 @@ async function openMeet(id) {
 async function loadHandRows(m) {
   const r = await nq(`SELECT id, event_name, round_label, round_order, place, diver_name, team_name, round_score, dd, total_score, source_note, entered_by, entered_at
     FROM hp_results.manual_results WHERE removed_at IS NULL AND meet_name = $1 AND meet_year = $2 ORDER BY event_name, round_order, id`, [m.name, m.year]);
-  m.note = [...new Set(r.rows.map(x => x.source_note).filter(Boolean))].join(' · ');
+  const notes = [...new Set(r.rows.map(x => x.source_note).filter(Boolean))];
+  // Drop a note that is only the start of a longer one.
+  m.note = notes.filter(n => !notes.some(o => o !== n && o.startsWith(n.replace(/\.$/, '')))).join(' · ');
   return r.rows.map(x => {
     const rs = num(x.round_score), tot = num(x.total_score);
     return { event_id: x.event_name, event_round: x.event_name, result_set_id: String(x.round_order), round_stage: x.round_label,
@@ -195,7 +230,7 @@ function buildEvents(rows) {
       d.last = have.length ? have[have.length - 1] : null;
       d.lastIdx = d.last ? rounds.indexOf(d.last) : -1;
       const L = d.last ? d.r[d.last.key] : {};
-      d.place = L.place; d.total = L.posted; d.noPlace = L.place == null && L.posted != null && !L.placeText;
+      d.place = L.place; d.total = L.posted; d.noPlace = L.place == null && L.posted != null && (!L.placeText || /^E$/i.test(L.placeText));
       if (L.team) d.team = L.team;
       d.corrected = d.noPlace && !!corrFor(eid, d.last.key, d.id);
     }
@@ -293,14 +328,15 @@ function checks(E) {
     const ch = E.divers.filter(d => { const c = E.rounds.map(rd => d.r[rd.key]).filter(x => x && x.dd != null); const v = c.filter(x => x.nd && x.nd === c[0].nd).map(x => x.dd); return v.length > 1 && v.some(x => Math.abs(x - v[0]) > 0.001); });
     if (ch.length) out.push(`List D.D. changed between rounds for ${ch.length} diver${ch.length > 1 ? 's' : ''}: ${ch.slice(0, 8).map(d => esc(d.name)).join(', ')}${ch.length > 8 ? '…' : ''}.`);
   }
-  if (S.meet.src === 'hand') out.push('Entered by hand' + (S.meet.note ? ': ' + esc(S.meet.note) : '') + '. Shown until a scraped copy of this meet exists.');
+  if (S.meet.src === 'hand') out.push('Entered by hand' + (S.meet.note ? ': ' + esc(S.meet.note.replace(/\.$/, '')) : '') + '. Shown until a scraped copy of this meet exists.');
   return out;
 }
 
 function renderMeet() {
   const m = S.meet;
   $('mrMeetHead').innerHTML = `<div class="mr-mh"><div><h2>${esc(m.name)}</h2><div class="mr-sub">${esc(m.cat)} · ${m.year} · ${S.events.length} events · ${m.src === 'hand' ? 'entered by hand' : 'DiveMeets results, official as published'}</div></div>
-    <div class="mr-btns"><button type="button" class="btn btn-sm" id="mrXlsx">Download meet (Excel)</button></div></div>`;
+    <div class="mr-btns">${S.hpReady ? `<button type="button" class="btn btn-sm" id="mrStatus">${inProgress(m) ? 'Mark complete' : 'Mark not complete yet'}</button>` : ''}<button type="button" class="btn btn-sm" id="mrXlsx">Download meet (Excel)</button></div></div>
+    ${inProgress(m) ? `<div class="mr-checks mr-wip"><b>Not complete yet.</b> Results are still coming in; events without a final are not finished. ${(() => { const st = statusOf(m); return st ? `<span class="mr-sub">(${esc(st.changed_by || 'staff')}, ${esc(String(st.changed_at || '').slice(0, 10))}${st.note ? ': ' + esc(st.note) : ''})</span>` : ''; })()}</div>` : ''}`;
   $('mrEvents').innerHTML = S.events.map((e, i) => `<button type="button" role="tab" class="mr-evtab${i === S.cur ? ' on' : ''}" data-ev="${i}" aria-selected="${i === S.cur}">${esc(e.title)}</button>`).join('');
   renderEvent();
 }
@@ -436,65 +472,130 @@ async function downloadXlsx() {
 
 /* ================= Olympic Trials list =================
    Rule: LA28 Preliminary Notice, amended 24 Nov 2026. Qualifying meets 2026
-   USA Diving Nationals and 2026 Winter Nationals. Top 12 eligible U.S.
-   citizens per individual Olympic event, by official final results; foreign
-   divers do not count; a diver already qualified still takes a place. */
-const TRIALS_MEETS = [{ group: 'USA Diving Nationals', year: 2026, label: '2026 Nationals' }, { group: 'USA Diving Winter Nationals', year: 2026, label: '2026 Winter Nationals' }];
+   USA Diving Nationals and 2026 Winter Nationals, by official final results.
+   Individual: top 12 eligible U.S. citizens per Olympic event; foreign divers
+   do not count; a diver already qualified still takes a place.
+   Synchro: top 3 eligible U.S. teams per Olympic synchro event.
+   A meet comes from the results database when it is there, otherwise from
+   results entered by hand (matched by meet name). */
+const TRIALS_MEETS = [
+  { group: 'USA Diving Nationals', year: 2026, label: '2026 Nationals', hand: /^2026 USA Diving (Summer )?National(s| Championships)$/i },
+  { group: 'USA Diving Winter Nationals', year: 2026, label: '2026 Winter Nationals', hand: /^2026 USA Diving Winter National(s| Championships)$/i }];
 const OLY = [['Male', '3m', "Men's 3m"], ['Male', 'Platform', "Men's Platform"], ['Female', '3m', "Women's 3m"], ['Female', 'Platform', "Women's Platform"]];
+const OLY_SYN = [['Male', 'Synchronized 3m', "Men's synchro 3m"], ['Male', 'Synchronized Platform', "Men's synchro platform"],
+  ['Female', 'Synchronized 3m', "Women's synchro 3m"], ['Female', 'Synchronized Platform', "Women's synchro platform"]];
+const normName = (n) => String(n || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z]/g, '');
+// Hand-entered event names look like "Senior Women 3m" or "Synchronized Men Platform".
+function parseHandEvent(ev) {
+  const e = String(ev || ''); const sync = /synchro/i.test(e);
+  const gender = /\b(women|girls|female)\b/i.test(e) ? 'Female' : /\b(men|boys|male)\b/i.test(e) ? 'Male' : null;
+  const base = /platform|10m|\b10\b/i.test(e) ? 'Platform' : /3m|3 m/i.test(e) ? '3m' : /1m|1 m/i.test(e) ? '1m' : null;
+  return { gender, discipline: base && (sync ? 'Synchronized ' + base : base), sync, senior: !/junior|\b1[0-9]-|age/i.test(e) };
+}
 let TR = null;
+async function loadTrials() {
+  const r = await nq(`SELECT meet_id, meet_name, competition_group, meet_year, event_id, result_set_id, round_stage, diver_id, diver_name, diver2_id, diver2_name, team_name, place, posted_score, gender, discipline, is_synchronized
+    FROM core.result_phases WHERE meet_year = 2026 AND competition_group IN ('USA Diving Nationals','USA Diving Winter Nationals')
+      AND discipline IN ('3m','Platform','Synchronized 3m','Synchronized Platform') AND event_level IN ('Senior','Senior/Open')`);
+  const rows = r.rows.map(x => ({ ...x, src: 'neon' }));
+  // Name -> diver id from the database, so a hand-entered diver lines up with the same diver at a scraped meet.
+  const idByName = {}; rows.forEach(x => { idByName[normName(x.diver_name)] = String(x.diver_id); if (x.diver2_id) idByName[normName(x.diver2_name)] = String(x.diver2_id); });
+  const hid = (n) => idByName[normName(n)] || ('hand:' + normName(n));
+  const meetsWithDb = new Set(rows.map(x => x.competition_group));
+  const handMeets = S.meets.filter(m => m.src === 'hand' && TRIALS_MEETS.some(t => t.year === m.year && t.hand.test(m.name) && !meetsWithDb.has(t.group)));
+  const hand = [];
+  for (const m of handMeets) {
+    const t = TRIALS_MEETS.find(t => t.year === m.year && t.hand.test(m.name));
+    const h = await nq(`SELECT event_name, round_label, round_order, place, diver_name, team_name, round_score, total_score
+      FROM hp_results.manual_results WHERE removed_at IS NULL AND meet_name = $1 AND meet_year = $2`, [m.name, String(m.year)]);
+    for (const x of h.rows) {
+      const pe = parseHandEvent(x.event_name);
+      if (!pe.gender || !pe.discipline || !pe.senior || pe.discipline === '1m') continue;
+      // A synchro pair is typed "Diver A / Diver B".
+      const [n1, n2] = pe.sync ? String(x.diver_name).split(/\s*[\/&]\s*/) : [x.diver_name, null];
+      hand.push({ src: 'hand', meet_id: m.id, meet_name: m.name, competition_group: t.group, meet_year: m.year, event_id: x.event_name,
+        result_set_id: String(x.round_order), round_stage: x.round_label, diver_id: hid(n1), diver_name: n1, diver2_id: n2 ? hid(n2) : null, diver2_name: n2,
+        team_name: x.team_name, place: /^\d+$/.test(String(x.place || '')) ? x.place : null, posted_score: x.total_score ?? x.round_score,
+        gender: pe.gender, discipline: pe.discipline, is_synchronized: pe.sync });
+    }
+  }
+  TR = rows.concat(hand);
+  const ids = [...new Set(rows.map(x => String(x.meet_id)))];
+  const c = ids.length && S.hpReady ? await nq(`SELECT meet_id, event_id, result_set_id, diver_id FROM hp_results.result_corrections WHERE removed_at IS NULL AND meet_id = ANY($1::text[])`, ['{' + ids.join(',') + '}']).catch(() => ({ rows: [] })) : { rows: [] };
+  TR.corr = new Set(c.rows.map(x => [x.meet_id, x.event_id, x.result_set_id, x.diver_id].join('|')));
+  if (S.hpReady && !Object.keys(S.status).length) await loadOverlays(null);
+}
+// Qualifiers at one meet for one event. Entrants are units: a diver, or a synchro pair.
+function trialsAt(tm, g, disc, take) {
+  const rows = TR.filter(x => x.competition_group === tm.group && +x.meet_year === tm.year && x.gender === g && x.discipline === disc);
+  const meetObj = S.meets.find(m => rows[0] && m.id === rows[0].meet_id) || S.meets.find(m => m.year === tm.year && (m.group === tm.group || (m.src === 'hand' && tm.hand.test(m.name))));
+  const wip = meetObj ? inProgress(meetObj) : false;
+  if (!rows.length) return { tm, held: false, wip, q: new Map() };
+  const rk = (x) => ROUND_RANK[x.round_stage] || 5;
+  const top = Math.max(...rows.map(rk));
+  // Both qualifying meets end in a final; without one the event is not finished, so nobody counts from it yet.
+  if (top < ROUND_RANK.Final) return { tm, held: true, unfinished: true, wip, q: new Map(), src: rows[0].src };
+  const unit = (x) => x.diver2_id ? [String(x.diver_id), String(x.diver2_id)].sort().join('+') : String(x.diver_id);
+  const by = new Map();
+  for (const x of rows) { const k = unit(x); const p = by.get(k); if (!p || rk(x) > rk(p)) by.set(k, x); }
+  // Official order: furthest round first, then the published place, then the total.
+  const order = [...by.entries()].sort(([, a], [, b]) => rk(b) - rk(a)
+    || (a.place != null && b.place != null ? num(a.place) - num(b.place) : (a.place != null ? -1 : b.place != null ? 1 : 0))
+    || (num(b.posted_score) ?? 0) - (num(a.posted_score) ?? 0));
+  const q = new Map(); let n = 0; const skipped = [];
+  for (const [k, x] of order) {
+    if (n >= take) break;
+    const placed = x.place != null || TR.corr.has([x.meet_id, x.event_id, x.result_set_id, x.diver_id].join('|'));
+    if (!placed) continue;
+    const ids = x.diver2_id ? [String(x.diver_id), String(x.diver2_id)] : [String(x.diver_id)];
+    if (ids.some(i => S.status[i]?.citizenship === 'not_eligible')) { skipped.push(k); continue; }
+    n++; q.set(k, { n, place: num(x.place), names: [x.diver_name, x.diver2_name].filter(Boolean), ids });
+  }
+  return { tm, held: true, wip, q, src: rows[0].src };
+}
 async function renderTrials() {
   const V = $('vTrials');
   if (!TR) {
     V.innerHTML = '<div class="mr-loading">Reading the qualifying meets…</div>';
-    try {
-      const r = await nq(`SELECT meet_id, meet_name, competition_group, meet_year, event_id, result_set_id, round_stage, diver_id, diver_name, team_name, place, posted_score, gender, discipline
-        FROM core.result_phases WHERE meet_year = 2026 AND competition_group IN ('USA Diving Nationals','USA Diving Winter Nationals')
-          AND discipline IN ('3m','Platform') AND event_level IN ('Senior','Senior/Open') AND NOT COALESCE(is_synchronized, false)`);
-      TR = r.rows;
-      const ids = [...new Set(TR.map(x => String(x.meet_id)))];
-      const c = ids.length && S.hpReady ? await nq(`SELECT meet_id, event_id, result_set_id, diver_id FROM hp_results.result_corrections WHERE removed_at IS NULL AND meet_id = ANY($1::text[])`, ['{' + ids.join(',') + '}']).catch(() => ({ rows: [] })) : { rows: [] };
-      TR.corr = new Set(c.rows.map(x => [x.meet_id, x.event_id, x.result_set_id, x.diver_id].join('|')));
-      if (S.hpReady && !Object.keys(S.status).length) await loadOverlays(null);
-    } catch (e) { V.innerHTML = `<div class="mr-err">Could not read results: ${esc(e.message)}</div>`; TR = null; return; }
+    try { await loadTrials(); } catch (e) { V.innerHTML = `<div class="mr-err">Could not read results: ${esc(e.message)}</div>`; TR = null; return; }
   }
-  const per = OLY.map(([g, disc, label]) => {
-    const meets = TRIALS_MEETS.map(tm => {
-      const rows = TR.filter(x => x.competition_group === tm.group && +x.meet_year === tm.year && x.gender === g && x.discipline === disc);
-      if (!rows.length) return { tm, held: false, q: new Map() };
-      const rk = (x) => ROUND_RANK[x.round_stage] || 5;
-      const top = Math.max(...rows.map(rk));
-      const by = new Map();
-      for (const x of rows) { const p = by.get(x.diver_id); if (!p || rk(x) > rk(p)) by.set(x.diver_id, x); }
-      const order = [...by.values()].sort((a, b) => rk(b) - rk(a) || (num(b.posted_score) ?? 0) - (num(a.posted_score) ?? 0));
-      const q = new Map(); let n = 0;
-      for (const x of order) {
-        if (n >= 12) break;
-        const placed = x.place != null || TR.corr.has([x.meet_id, x.event_id, x.result_set_id, x.diver_id].join('|'));
-        if (!placed) continue;
-        if (S.status[String(x.diver_id)]?.citizenship === 'not_eligible') continue;
-        n++; q.set(String(x.diver_id), { n, place: num(x.place), name: x.diver_name, final: rk(x) === top });
-      }
-      return { tm, held: true, q, meetName: rows[0].meet_name };
+  const build = (defs, take) => defs.map(([g, disc, label]) => {
+    const meets = TRIALS_MEETS.map(tm => trialsAt(tm, g, disc, take));
+    const units = new Map(); meets.forEach(m => m.q.forEach((v, k) => units.set(k, v)));
+    // Show divers marked not eligible too, struck through, so the pass-down is visible.
+    TR.filter(x => x.gender === g && x.discipline === disc).forEach(x => {
+      const ids = x.diver2_id ? [String(x.diver_id), String(x.diver2_id)] : [String(x.diver_id)];
+      const k = ids.slice().sort().join('+');
+      if (!units.has(k) && ids.some(i => S.status[i]?.citizenship === 'not_eligible')) units.set(k, { names: [x.diver_name, x.diver2_name].filter(Boolean), ids, out: true });
     });
-    const ids = new Set(); meets.forEach(m => m.q.forEach((_, k) => ids.add(k)));
-    for (const [k, v] of Object.entries(S.status)) if (v.citizenship === 'not_eligible' && TR.some(x => String(x.diver_id) === k && x.gender === g && x.discipline === disc)) ids.add(k);
-    const names = {}; TR.forEach(x => { names[String(x.diver_id)] = x.diver_name; });
     const best = (k) => Math.min(...meets.map(m => m.q.get(k)?.n ?? 99));
-    const list = [...ids].sort((a, b) => best(a) - best(b) || String(names[a]).localeCompare(String(names[b])));
-    return { label, meets, list, names, count: list.filter(k => meets.some(m => m.q.has(k))).length };
+    const list = [...units.keys()].sort((a, b) => best(a) - best(b) || units.get(a).names[0].localeCompare(units.get(b).names[0]));
+    return { label, meets, list, units, count: list.filter(k => meets.some(m => m.q.has(k))).length, take };
   });
+  const per = build(OLY, 12), syn = build(OLY_SYN, 3);
+  const meetNote = (m, sync) => {
+    if (!m.held) return `<div class="mr-sub">${esc(m.tm.label)}: ${sync ? 'no synchro results for this meet in the database or entered by hand.' : 'not in the results database and not entered by hand yet.'}</div>`;
+    if (m.unfinished) return `<div class="mr-sub"><span class="mr-tag">not complete</span> ${esc(m.tm.label)}: final not entered yet, so nobody is counted from this meet for this event.</div>`;
+    return `${m.src === 'hand' ? `<div class="mr-sub">${esc(m.tm.label)}: entered by hand${m.wip ? ' <span class="mr-tag">not complete</span>' : ''}.</div>` : ''}`;
+  };
+  const citCell = (u) => u.ids.map((id, i) => { const st = S.status[id]; return `<button type="button" class="mr-link" data-trcit="${esc(id)}" data-nm="${esc(u.names[i] || '')}">${st ? (st.citizenship === 'us' ? 'U.S.' : 'Not eligible') : 'Not verified'}</button>`; }).join('<br>');
+  const card = (p, sync) => `<div class="mr-card"><h3>${esc(p.label)} · ${p.count} qualified</h3>
+      ${p.meets.map(m => meetNote(m, sync)).join('')}
+      ${p.list.length ? `<div class="mr-tw"><table><thead><tr><th class="t">${sync ? 'Team' : 'Diver'}</th>${p.meets.map(m => `<th>${esc(m.tm.label.replace('2026 ', ''))}</th>`).join('')}<th class="t">Citizenship</th></tr></thead><tbody>${p.list.map(k => {
+        const u = p.units.get(k), out = u.out || u.ids.some(i => S.status[i]?.citizenship === 'not_eligible');
+        return `<tr class="${out ? 'out' : ''}"><td class="t">${esc(u.names.join(' / '))}</td>${p.meets.map(m => `<td>${m.held && !m.unfinished ? (m.q.get(k) ? m.q.get(k).n : '–') : ''}</td>`).join('')}<td class="t">${citCell(u)}</td></tr>`;
+      }).join('')}</tbody></table></div>` : ''}</div>`;
   V.innerHTML = `<div class="mr-evhead"><h2>Olympic Trials qualifying list</h2><div class="mr-btns"><button type="button" class="btn btn-sm btn-primary" id="mrTrCsv">CSV</button></div></div>
-    <div class="mr-checks"><b>Provisional staff check, not a selection decision.</b> Rule from the <a href="${esc(window.MR_CRITERIA[0].u)}" target="_blank" rel="noopener">LA28 Preliminary Notice, amended 24 Nov 2026</a>: top 12 eligible U.S. citizens in each individual Olympic event, by official final results, at 2026 Nationals and 2026 Winter Nationals. Results without a place (exhibition entries) are skipped unless staff corrected them. Citizenship is mostly not on file: "not verified" divers are counted; marking a diver not eligible passes the place down at each meet. Synchro (top 3 U.S. teams) is not listed yet.</div>
-    <div class="mr-cards">${per.map(p => `<div class="mr-card"><h3>${esc(p.label)} · ${p.count} qualified</h3>
-      ${p.meets.filter(m => !m.held).map(m => `<div class="mr-sub">${esc(m.tm.label)}: not in the results database yet. It appears once the DiveMeets crawler picks it up.</div>`).join('')}
-      <div class="mr-tw"><table><thead><tr><th class="t">Diver</th>${p.meets.map(m => `<th>${esc(m.tm.label.replace('2026 ', ''))}</th>`).join('')}<th class="t">Citizenship</th></tr></thead><tbody>${p.list.map(k => {
-        const st = S.status[k];
-        return `<tr class="${st?.citizenship === 'not_eligible' ? 'out' : ''}"><td class="t">${esc(p.names[k])}</td>${p.meets.map(m => `<td>${m.held ? (m.q.get(k) ? m.q.get(k).n : '–') : ''}</td>`).join('')}<td class="t"><button type="button" class="mr-link" data-trcit="${esc(k)}" data-nm="${esc(p.names[k])}" title="${esc(st ? (st.changed_by || '') + ' ' + String(st.changed_at || '').slice(0, 10) + (st.note ? ': ' + st.note : '') : '')}">${st ? (st.citizenship === 'us' ? 'U.S. citizen' : 'Not eligible') : 'Not verified'}</button></td></tr>`;
-      }).join('')}</tbody></table></div></div>`).join('')}</div>
-    <p class="mr-note">Numbers are each diver's qualifying position (1 to 12) among counted divers at that meet. Click a citizenship value to change it; the change asks for your name and a reason and applies at every meet.</p>`;
+    <div class="mr-checks"><b>Provisional staff check, not a selection decision.</b> Rule from the <a href="${esc(window.MR_CRITERIA[0].u)}" target="_blank" rel="noopener">LA28 Preliminary Notice, amended 24 Nov 2026</a>: at 2026 Nationals and 2026 Winter Nationals, by official final results, the top 12 eligible U.S. citizens in each individual Olympic event and the top 3 eligible U.S. synchro teams in each synchro Olympic event. Results without a place (exhibition entries) are skipped unless staff corrected them. Citizenship is mostly not on file: "not verified" divers are counted; marking a diver not eligible passes the place down at that meet. A synchro team is the pair as entered.</div>
+    <h3 class="mr-sec">Individual events · top 12</h3>
+    <div class="mr-cards">${per.map(p => card(p, false)).join('')}</div>
+    <h3 class="mr-sec">Synchro events · top 3 teams</h3>
+    <div class="mr-cards">${syn.map(p => card(p, true)).join('')}</div>
+    <p class="mr-note">Numbers are each diver's or team's qualifying position among counted entries at that meet. Click a citizenship value to change it; the change asks for your name and a reason and applies at every meet.</p>`;
   $('mrTrCsv').onclick = () => {
-    const M = [['Event', 'Diver', ...TRIALS_MEETS.map(t => t.label + ' position'), 'Citizenship']];
-    per.forEach(p => p.list.forEach(k => M.push([p.label, p.names[k], ...p.meets.map(m => m.held ? (m.q.get(k)?.n ?? '') : 'not held'), S.status[k] ? S.status[k].citizenship : 'not verified'])));
+    const M = [['Event', 'Diver or team', ...TRIALS_MEETS.map(t => t.label + ' position'), 'Citizenship']];
+    per.concat(syn).forEach(p => p.list.forEach(k => { const u = p.units.get(k);
+      M.push([p.label, u.names.join(' / '), ...p.meets.map(m => !m.held ? 'not held' : m.unfinished ? 'not complete' : (m.q.get(k)?.n ?? '')), u.ids.map(i => S.status[i] ? S.status[i].citizenship : 'not verified').join(' / ')]); }));
     download('Olympic Trials qualifying list (provisional).csv', new Blob([csv(M.map(r => r.map(String)))], { type: 'text/csv' }));
   };
   V.querySelectorAll('[data-trcit]').forEach(b => b.onclick = () => {
@@ -515,7 +616,7 @@ function renderCriteria() {
 function renderEnter() {
   const V = $('vEnter');
   V.innerHTML = `<div class="mr-evhead"><h2>Enter results by hand</h2></div>
-    <p class="mr-sub">For a meet that is not in the results database yet. Paste rows straight from Excel or a results PDF: one diver per line, columns in this order: <b>Place, Diver, Club, Round score, D.D., Total</b>. Leave Total blank when nothing carries over. Hand-entered results are marked as such everywhere.</p>
+    <p class="mr-sub">For a meet that is not in the results database yet. Paste rows straight from Excel or a results PDF: one diver per line, columns in this order: <b>Place, Diver, Club, Round score, D.D., Total</b>. Leave Total blank when nothing carries over. For synchro, type the pair as "Diver A / Diver B". Hand-entered results are marked as such everywhere.</p>
     <div class="mr-form">
       <label>Meet name<input id="eMeet" class="hp-input" placeholder="2026 USA Diving Winter Nationals"></label>
       <label>Year<input id="eYear" class="hp-input" inputmode="numeric" value="${new Date().getFullYear()}"></label>
@@ -573,7 +674,7 @@ $('mrYears').addEventListener('click', e => { const b = e.target.closest('[data-
 $('mrOther').checked = S.other;
 $('mrOther').addEventListener('change', e => { S.other = e.target.checked; try { localStorage.setItem('mr_other', S.other ? '1' : '0'); } catch (x) {} renderMeetList(); });
 $('mrMeetList').addEventListener('click', e => { const b = e.target.closest('[data-meet]'); if (b) openMeet(b.dataset.meet); });
-$('mrMeetHead').addEventListener('click', e => { if (e.target.id === 'mrXlsx') downloadXlsx(); });
+$('mrMeetHead').addEventListener('click', e => { if (e.target.id === 'mrXlsx') downloadXlsx(); if (e.target.id === 'mrStatus') setMeetStatus(S.meet, inProgress(S.meet) ? 'complete' : 'in_progress'); });
 $('mrEvents').addEventListener('click', e => { const b = e.target.closest('[data-ev]'); if (!b) return; S.cur = +b.dataset.ev; S.sort = null; S.sel = null; S.open = null; renderMeet(); });
 const EV = $('mrEvent');
 EV.addEventListener('click', e => {
