@@ -1,4 +1,4 @@
-/* Meet Results: selection criteria on file.
+/* Selection criteria on file (read by Team Selection, national-team/selection.js).
    Read from the USA Diving International Team Selection Procedures page
    (https://usadiving.org/events/international-team-selection-procedures) on 13 Dec 2026.
    The published documents are the authority; these are summaries. Each entry keeps

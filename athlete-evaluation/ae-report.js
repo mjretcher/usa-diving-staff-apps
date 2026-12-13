@@ -264,57 +264,19 @@
 
   /* ---------------- Excel ---------------- */
 
-  let _sheetJs = null;
-  function loadSheetJS() {
-    if (window.XLSX) return Promise.resolve();
-    if (_sheetJs) return _sheetJs;
-    _sheetJs = new Promise((res, rej) => {
-      const s = document.createElement('script');
-      s.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
-      s.onload = () => res();
-      s.onerror = () => { _sheetJs = null; rej(new Error('Could not load the Excel library — check your internet connection')); };
-      document.head.appendChild(s);
-    });
-    return _sheetJs;
-  }
-
-  // Apply a number format to a column range so Excel shows 5.40 not 5.4.
-  function fmtCol(ws, colIdx, z, firstRow) {
-    const X = window.XLSX;
-    const range = X.utils.decode_range(ws['!ref']);
-    for (let R = firstRow; R <= range.e.r; R++) {
-      const cell = ws[X.utils.encode_cell({ c: colIdx, r: R })];
-      if (cell && cell.t === 'n') cell.z = z;
-    }
-  }
-
-  function sheet(wb, name, aoa, cols, numFmts, headerRow) {
-    const X = window.XLSX;
-    const ws = X.utils.aoa_to_sheet(aoa);
-    if (cols) ws['!cols'] = cols.map((w) => ({ wch: w }));
-    (numFmts || []).forEach(([c, z]) => fmtCol(ws, c, z, (headerRow || 0) + 1));
-    // freeze the header so long tables stay readable while scrolling
-    if (headerRow != null) ws['!freeze'] = { xSplit: 0, ySplit: headerRow + 1 };
-    X.utils.book_append_sheet(wb, ws, name.slice(0, 31));
-    return ws;
-  }
+  // Branded workbook via shared/usad-export.js (navy header, logo bar, frozen headings, filters).
+  const C = (w, fmt) => ({ w, fmt });
+  const sh = (name, title, aoa, cols) => ({ name, title, subtitle: '', header: aoa[0], rows: aoa.slice(1), cols });
 
   async function excel(opts) {
     const d = window._aerData || await collect(opts || {});
-    await loadSheetJS();
-    const X = window.XLSX;
     const id = d.ident || {};
-    const wb = X.utils.book_new();
-    wb.Props = {
-      Title: `Athlete Evaluation — ${id.display_name || ''}`,
-      Author: 'USA Diving High Performance', CreatedDate: new Date(),
-    };
+    const who = id.display_name || '';
+    const sub = `${who} · compared against ${d.scopeLabel || 'the field'}`;
+    const sheets = [];
 
     /* 1. Summary */
-    sheet(wb, 'Summary', [
-      ['USA DIVING — ATHLETE EVALUATION'],
-      [id.display_name || ''],
-      [],
+    sheets.push(Object.assign(sh('Summary', `Athlete evaluation: ${who}`, [['Item', 'Value'],
       ['Team', id.team_name || ''],
       ['Nation', id.nat || ''],
       ['DiveMeets ID', id.dm_id || ''],
@@ -323,20 +285,15 @@
       ['Events contested', d.discs.join(', ')],
       ['Compared against', d.scopeLabel],
       ['Generated', stamp()],
-      [],
-      ['Excluded from analysis'],
-      ['Skills (DD 1.0 lineups and jumps)', d.skills],
-      ['Unreadable dive numbers', d.unreadable],
-      ['Synchronised events', 'excluded throughout'],
-      [],
-      ['Minimum sample sizes'],
-      ['Athlete dives per group', G().athlete],
-      ['Dives behind a comparison field', G().field],
-      ['Dives behind a single chart value', G().cell],
-      [],
+      ['Left out: skills (DD 1.0 lineups and jumps)', d.skills],
+      ['Left out: unreadable dive numbers', d.unreadable],
+      ['Left out: synchronised events', 'excluded throughout'],
+      ['Minimum athlete dives per group', G().athlete],
+      ['Minimum dives behind a comparison field', G().field],
+      ['Minimum dives behind a single chart value', G().cell],
       ['Source', 'USA Diving results database (core.dive_sheets)'],
       ['Dive groups', '2026 USA Diving Technical Rulebook, Art. 105.1'],
-    ], [34, 46], null, null);
+    ], [C(44, 'text'), C(52, 'text')]), { subtitle: sub }));
 
     /* 2. Dive groups, one block per event */
     const gAoa = [['Event', 'Dive group', 'Attempts', 'Execution', 'Field average',
@@ -350,8 +307,8 @@
         r.fieldN || null, r.reliable ? 'yes' : 'below minimum',
       ]));
     });
-    sheet(wb, 'Dive groups', gAoa, [12, 20, 10, 11, 13, 11, 9, 11, 15],
-          [[3, '0.00'], [4, '0.00'], [5, '+0.00;-0.00'], [6, '0.00'], [7, '#,##0']], 0);
+    sheets.push(Object.assign(sh('Dive groups', `Dive groups: ${who}`, gAoa,
+      [C(12, 'text'), C(20, 'text'), C(10, 'int'), C(11, '0.00'), C(13, '0.00'), C(11, '+0.00;-0.00'), C(9, '0.00'), C(11, '#,##0'), C(15, 'text')]), { subtitle: sub }));
 
     /* 3. Dive by dive */
     const pAoa = [['Dive', 'Description', 'Height', 'Group', 'Times', 'DD', 'Avg exec',
@@ -368,9 +325,8 @@
       s.moneyRate == null ? null : +s.moneyRate.toFixed(4),
       s.evPts == null ? null : +s.evPts.toFixed(2), s.lastYear || null,
     ]));
-    sheet(wb, 'Dive by dive', pAoa, [9, 40, 10, 18, 8, 7, 10, 8, 8, 9, 11, 14, 15, 10],
-          [[5, '0.0'], [6, '0.00'], [7, '0.00'], [8, '0.00'], [9, '0.00'],
-           [10, '0.0%'], [11, '0.0%'], [12, '0.00']], 0);
+    sheets.push(Object.assign(sh('Dive by dive', `Dive by dive: ${who}`, pAoa,
+      [C(9, 'text'), C(40, 'text'), C(10, 'text'), C(18, 'text'), C(8, 'int'), C(7, '0.0'), C(10, '0.00'), C(8, '0.00'), C(8, '0.00'), C(9, '0.00'), C(11, '0.0%'), C(14, '0.0%'), C(15, '0.00'), C(10, 'int')]), { subtitle: sub }));
 
     /* 4. Every dive, raw */
     const rAoa = [['Year', 'Meet', 'Event', 'Round', 'Order', 'Dive', 'Group',
@@ -387,8 +343,8 @@
           r.judges_scores || '',
         ]);
       });
-    sheet(wb, 'All dives', rAoa, [7, 12, 34, 12, 7, 9, 18, 38, 7, 9, 11, 18, 26],
-          [[8, '0.0'], [9, '0.00'], [10, '0.00']], 0);
+    sheets.push(Object.assign(sh('All dives', `Every dive: ${who}`, rAoa,
+      [C(7, 'int'), C(12, 'text'), C(34, 'text'), C(12, 'text'), C(7, 'int'), C(9, 'text'), C(18, 'text'), C(38, 'text'), C(7, '0.0'), C(9, '0.00'), C(11, '0.00'), C(18, 'text'), C(30, 'text')]), { subtitle: sub }));
 
     /* 5. Meet history */
     if (d.phases.length) {
@@ -397,11 +353,12 @@
         +p.meet_year || null, p.meet_id || '', p.event_name || '', p.round_stage || '',
         p.place == null ? null : +p.place, p.posted_score == null ? null : +p.posted_score,
       ]));
-      sheet(wb, 'Meet history', mAoa, [7, 12, 40, 14, 8, 10], [[5, '0.00']], 0);
+      sheets.push(Object.assign(sh('Meet history', `Meet history: ${who}`, mAoa,
+        [C(7, 'int'), C(12, 'text'), C(40, 'text'), C(14, 'text'), C(8, 'int'), C(10, '0.00')]), { subtitle: sub }));
     }
 
-    const safe = String(id.display_name || 'athlete').replace(/[\\/\?\*\[\]:]/g, '').trim();
-    X.writeFile(wb, `${safe} — athlete evaluation.xlsx`);
+    const safe = String(who || 'athlete').replace(/[\\/\?\*\[\]:]/g, '').trim();
+    await window.USADX.xlsx(`${safe} athlete evaluation`, sheets);
   }
 
   window.AEReport = { printReport, excel, collect };

@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="../shared/design.css?v=202607132128" />
   <link rel="stylesheet" href="../shared/usad-overlays.css?v=20260628" />
-  <link rel="stylesheet" href="styles.css?v=202611181950" />
+  <link rel="stylesheet" href="styles.css?v=202612131900" />
   <link rel="stylesheet" href="../shared/hp-shell.css?v=202611082330" />
 <script src="../shared/usad-update.js?v=202611221750" data-app="athlete-evaluation" data-build="dev"></script>
 </head>
@@ -24,11 +24,11 @@
     <div class="topbar-title">Athlete Evaluation</div>
   </div>
   <nav class="hp-view-switch" aria-label="High Performance views">
-    <a class="hp-view-tab" href="../criteria-simulator/">Standards Studio</a>
-    <a class="hp-view-tab active" href="./" aria-current="page">Athlete Evaluation</a>
-    <a class="hp-view-tab" href="../matchup-lab/">Matchup Lab</a>
-    <a class="hp-view-tab" href="../national-team/">National Team</a>
     <a class="hp-view-tab" href="../meet-results/">Meet Results</a>
+    <a class="hp-view-tab active" href="./" aria-current="page">Athlete Evaluation</a>
+    <a class="hp-view-tab" href="../national-team/">Team Selection</a>
+    <a class="hp-view-tab" href="../matchup-lab/">Matchup Lab</a>
+    <a class="hp-view-tab" href="../criteria-simulator/">Standards Studio</a>
   </nav>
   <div class="topbar-spacer"></div>
   <div class="topbar-metrics">
@@ -38,11 +38,11 @@
 
 <div class="hp-below">
 <nav class="hp-mobile-switch" aria-label="High Performance apps">
-  <a href="../criteria-simulator/">Standards</a>
+  <a href="../meet-results/">Results</a>
   <a class="active" href="./" aria-current="page">Athletes</a>
+  <a href="../national-team/">Selection</a>
   <a href="../matchup-lab/">Matchup</a>
-  <a href="../national-team/">Nat. Team</a>
-  <a href="../meet-results/">Meets</a>
+  <a href="../criteria-simulator/">Standards</a>
 </nav>
 
 <!-- Context bar: who you are looking at, and where -->
@@ -69,6 +69,8 @@
 <div id="view-la28" class="ae-view" hidden></div>
 
 <div id="view-passport" class="ae-view" hidden></div>
+<div id="view-divelog"  class="ae-view" hidden></div>
+<div id="view-h2h"      class="ae-view" hidden></div>
 <div id="view-listlab"  class="ae-view" hidden></div>
 <div id="view-pressure" class="ae-view" hidden></div>
 <div id="view-age"      class="ae-view" hidden></div>
@@ -107,8 +109,10 @@
 <script src="ae-rules.js?v=202608051"></script>
 <script src="ae-value.js?v=202611131620"></script>
 <script src="ae-gap.js?v=202611131600"></script>
-<script src="ae-report.js?v=202608051"></script>
-<script src="app.js?v=202611090030"></script>
+<script src="../shared/usad-export.js?v=202612131900"></script>
+<script src="ae-divelog.js?v=202612131900"></script>
+<script src="ae-report.js?v=202612131900"></script>
+<script src="app.js?v=202612131900"></script>
 
 </body>
 </html>

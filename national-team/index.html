@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>National Team — USA Diving Staff</title>
+  <title>Team Selection — USA Diving Staff</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="../shared/design.css?v=202611082200" />
   <link rel="stylesheet" href="../shared/usad-overlays.css?v=202611082200" />
-  <link rel="stylesheet" href="styles.css?v=202611192300" />
+  <link rel="stylesheet" href="styles.css?v=202612131826" />
   <link rel="stylesheet" href="../shared/hp-shell.css?v=202611082200" />
 <script src="../shared/usad-update.js?v=202611221750" data-app="national-team" data-build="dev"></script>
 </head>
@@ -21,18 +21,18 @@
   <div class="topbar-divider"></div>
   <div class="topbar-identity">
     <div class="topbar-eyebrow">High Performance</div>
-    <div class="topbar-title">National Team</div>
+    <div class="topbar-title">Team Selection</div>
   </div>
   <nav class="hp-view-switch" aria-label="High Performance views">
-    <a class="hp-view-tab" href="../criteria-simulator/">Standards Studio</a>
-    <a class="hp-view-tab" href="../athlete-evaluation/">Athlete Evaluation</a>
-    <a class="hp-view-tab" href="../matchup-lab/">Matchup Lab</a>
-    <a class="hp-view-tab active" href="./" aria-current="page">National Team</a>
     <a class="hp-view-tab" href="../meet-results/">Meet Results</a>
+    <a class="hp-view-tab" href="../athlete-evaluation/">Athlete Evaluation</a>
+    <a class="hp-view-tab active" href="./" aria-current="page">Team Selection</a>
+    <a class="hp-view-tab" href="../matchup-lab/">Matchup Lab</a>
+    <a class="hp-view-tab" href="../criteria-simulator/">Standards Studio</a>
   </nav>
   <div class="topbar-spacer"></div>
   <div class="topbar-metrics">
-    <span class="topbar-pill"><b id="ntTopMembers">—</b> qualified</span>
+    <span class="topbar-pill"><b id="ntTopMembers">—</b> on National Team</span>
     <span class="topbar-pill"><b id="ntTopMeets">—</b> window meets held</span>
     <span class="topbar-pill topbar-source" data-source="neon">Live</span>
   </div>
@@ -40,31 +40,40 @@
 
 <div class="hp-below">
 <nav class="hp-mobile-switch" aria-label="High Performance apps">
-  <a href="../criteria-simulator/">Standards</a>
+  <a href="../meet-results/">Results</a>
   <a href="../athlete-evaluation/">Athletes</a>
+  <a class="active" href="./" aria-current="page">Selection</a>
   <a href="../matchup-lab/">Matchup</a>
-  <a class="active" href="./" aria-current="page">Nat. Team</a>
-  <a href="../meet-results/">Meets</a>
+  <a href="../criteria-simulator/">Standards</a>
 </nav>
 
 <div class="hp-ctxbar nt-ctx">
   <nav class="hp-tabs" id="ntViews" role="tablist" aria-label="National Team views">
-    <button class="hp-tab active" data-view="roster" type="button">Who has qualified</button>
-    <button class="hp-tab" data-view="watch" type="button">Next meet</button>
-    <button class="hp-tab" data-view="results" type="button">Results behind it</button>
-    <button class="hp-tab" data-view="synchro" type="button">Synchro 3% rule</button>
+    <button class="hp-tab active" data-view="all" type="button">Who has qualified</button>
+    <button class="hp-tab" data-view="trials" type="button">Olympic Trials</button>
+    <button class="hp-tab" data-view="history" type="button">Trials history</button>
+    <button class="hp-tab" data-view="roster" type="button">National Team</button>
+    <button class="hp-tab" data-view="watch" type="button">NT: next meet</button>
+    <button class="hp-tab" data-view="results" type="button">NT: results behind it</button>
+    <button class="hp-tab" data-view="synchro" type="button">NT: synchro 3%</button>
+    <button class="hp-tab" data-view="criteria" type="button">Criteria on file</button>
   </nav>
   <span class="hp-ctx-grow"></span>
-  <button type="button" class="btn btn-sm" id="ntCsv">Download list (CSV)</button>
+  <button type="button" class="btn btn-sm nt-only" id="ntCsv">National Team CSV</button><button type="button" class="btn btn-sm btn-primary nt-only" id="ntXlsx">Excel</button>
 </div>
 
 <main class="hp-main">
   <div id="ntLoading" class="nt-loading">Reading official results…</div>
   <div id="ntMain" hidden>
 
-    <p class="nt-lead">The published National Team criteria applied to official results. This is a check against the High Performance department's roster, not the roster itself.</p>
+    <section class="panel nt-view" data-view="all" id="selAll"></section>
+    <section class="panel nt-view" data-view="trials" id="selTrials" hidden></section>
+    <section class="panel nt-view" data-view="history" id="selHistory" hidden></section>
+    <section class="panel nt-view" data-view="criteria" id="selCriteria" hidden></section>
 
-    <section class="kpi-row" id="ntKpis" aria-label="Summary">
+    <p class="nt-lead nt-only">The published National Team criteria applied to official results. This is a check against the High Performance department's roster, not the roster itself.</p>
+
+    <section class="kpi-row nt-only" id="ntKpis" aria-label="Summary">
       <div class="kpi-card kpi-accent-navy">
         <div class="kpi-label">Qualified by results</div>
         <div class="kpi-value" id="ntKpiMembers">—</div>
@@ -87,9 +96,9 @@
       </div>
     </section>
 
-    <section class="panel nt-view" data-view="roster">
+    <section class="panel nt-view" data-view="roster" hidden>
       <header class="panel-head panel-head-row">
-        <div><h2>Who has qualified</h2><p>Every athlete with a qualifying result since the 2025 Winter Nationals, how they earned it, and when the term ends.</p></div>
+        <div><h2>National Team</h2><p>Every athlete with a National Team qualifying result since the 2025 Winter Nationals, how they earned it, and when the term ends.</p></div>
         <div class="panel-tools">
           <span class="nt-soft" id="ntRosterCount"></span>
           <input type="search" id="ntFilter" class="hp-input" placeholder="Filter by name or club" aria-label="Filter athletes" />
@@ -117,7 +126,7 @@
       <div id="ntSyncBody"></div>
     </section>
 
-    <p class="nt-source">Source: USA Diving National Team Selection Criteria (FINAL 2025). Results: 2025 USA Diving Winter Nationals and 2026 USA Diving Nationals, final round, official place.</p>
+    <p class="nt-source nt-only">Source: USA Diving National Team Selection Criteria (FINAL 2025). Results: 2025 USA Diving Winter Nationals and 2026 USA Diving Nationals, final round, official place.</p>
   </div>
 </main>
 </div>
@@ -126,7 +135,11 @@
 <script src="../shared/usad-error-log.js?v=202609012030"></script>
 <script src="../shared/neon-client.js?v=20260715"></script>
 <script src="../shared/usad-toast.js?v=20260715"></script>
-<script src="main.js?v=202611192300"></script>
+<script src="../shared/usad-export.js?v=202612131900"></script>
+<script src="../shared/hp-results-data.js?v=202612131900"></script>
+<script src="../meet-results/criteria.js?v=202612131900"></script>
+<script src="main.js?v=202612131900"></script>
+<script src="selection.js?v=202612131900"></script>
 
 </body>
 </html>

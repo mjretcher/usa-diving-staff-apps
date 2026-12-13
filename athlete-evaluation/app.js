@@ -24,10 +24,12 @@
     { id: 'passport', section: 'athlete', label: 'Overview',           el: 'view-passport', athlete: true, mod: () => window.AEPassport },
     { id: 'groups',   section: 'athlete', label: 'Dive groups',        el: 'view-groups',   athlete: true, mod: () => window.AEGroups },
     { id: 'value',    section: 'athlete', label: 'Value & risk',      el: 'view-value',    athlete: true, mod: () => window.AEValue },
+    { id: 'divelog',  section: 'athlete', label: 'Dive log',           el: 'view-divelog',  athlete: true, mod: () => window.AEDiveLog },
     { id: 'listlab',  section: 'athlete', label: 'Dive list',          el: 'view-listlab',  athlete: true, mod: () => window.AEListLab },
     { id: 'pressure', section: 'athlete', label: 'Under pressure',     el: 'view-pressure', athlete: true, mod: () => window.AEPressure },
     { id: 'age',      section: 'athlete', label: 'Age progression',    el: 'view-age',      athlete: false, mod: () => window.AEAge },
 
+    { id: 'h2h',      section: 'compare', label: 'Head to head',       el: 'view-h2h',      athlete: true, mod: () => window.AEH2H },
     { id: 'gap',      section: 'compare', label: 'Gap to the podium',  el: 'view-gap',      athlete: true, mod: () => window.AEGap },
     { id: 'podium',   section: 'compare', label: 'List vs the field',    el: 'view-podium',   athlete: true, mod: () => window.AEPodium },
     { id: 'medaltrack', section: 'compare', label: 'Junior to senior', el: 'view-medaltrack', athlete: true,  mod: () => window.AECorridor },
