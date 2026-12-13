@@ -265,6 +265,17 @@ function buildEvents(rows) {
         cell.score = Math.round((cell.posted - before.reduce((t, b) => t + b.score, 0)) * 100) / 100; cell.derived = true;
       }
     }
+    // Later rounds: the round place is where the diver's score in that round alone would rank among
+    // the divers in it (Mike, 13 Dec 2026). The printed place is overall, so it is kept as officialPlace.
+    // Exhibition divers stay out of the ranking unless a staff correction counts them.
+    rounds.forEach((rd, i) => {
+      if (i === 0) return;
+      const cells = list.map(d => ({ d, c: d.r[rd.key] })).filter(x => x.c);
+      cells.forEach(({ d, c }) => { c.officialPlace = c.place; c.counts = c.place != null || !!corrFor(eid, rd.key, d.id.split('+')[0]); });
+      const ranked = cells.filter(x => x.c.counts && x.c.score != null).sort((a, b) => b.c.score - a.c.score);
+      cells.forEach(({ c }) => { if (c.counts) { c.place = null; if (c.score == null) c.placeText = '–'; } });
+      ranked.forEach((x, j) => { x.c.place = j && ranked[j - 1].c.score === x.c.score ? ranked[j - 1].c.place : j + 1; x.c.roundRanked = true; });
+    });
     evs.push({ id: eid, title: eventTitle(rs), rounds, divers: list, gender: r0.gender, discipline: r0.discipline,
       level: r0.event_level, age: r0.age_group, sync: truthy(r0.is_synchronized) || /^Synchro/i.test(r0.discipline || ''), carry });
   }
@@ -329,8 +340,9 @@ function cutLine(E) {
   if (!S.cut || !S.cut.place) return null;
   const rd = E.rounds.find(r => r.key === S.cut.rd) || E.rounds[E.rounds.length - 1];
   const cells = E.divers.map(d => d.r[rd.key]).filter(c => c && c.posted != null);
-  const exact = cells.filter(c => c.place === S.cut.place).map(c => c.posted);
-  const placed = cells.filter(c => c.place != null).map(c => c.posted).sort((a, b) => b - a);
+  const op = (c) => c.officialPlace !== undefined ? c.officialPlace : c.place;
+  const exact = cells.filter(c => op(c) === S.cut.place).map(c => c.posted);
+  const placed = cells.filter(c => op(c) != null).map(c => c.posted).sort((a, b) => b - a);
   const line = exact.length ? Math.min(...exact) : placed[S.cut.place - 1];
   if (line == null) return { rd, place: S.cut.place, line: null };
   return { rd, place: S.cut.place, line };
@@ -418,7 +430,7 @@ function renderEvent() {
       <tr>${groups.map(g => `<th colspan="${g.n}" class="mr-gh ${g.cls}">${esc(g.label)}</th>`).join('')}</tr>
       <tr>${C.map(c => `<th data-sort="${esc(c.k)}" class="${c.t ? 't ' : ''}${c.g}">${esc(c.h)}${S.sort && S.sort.k === c.k ? (S.sort.d > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr>
     </thead><tbody>${R.map((d, i) => rowHtml(E, C, d, i, i === cutAt)).join('')}</tbody></table></div>
-    <p class="mr-note">NP = no place in that round, as published (exhibition entries show this way); NP* = a staff correction counts it. Drag across cells and press Ctrl+C or ⌘C to paste into Excel. Click a heading to sort, a name to open the diver.</p>`;
+    <p class="mr-note">${E.rounds.length > 1 ? 'Place in a later round ranks that round\'s score alone; the first column is the official overall place. ' : ''}NP = no place in that round, as published (exhibition entries show this way); NP* = a staff correction counts it. Drag across cells and press Ctrl+C or ⌘C to paste into Excel. Click a heading to sort, a name to open the diver.</p>`;
 }
 /* What-if line: pick a place in a round; every diver gets the gap to the score at that place,
    the gap per dive, and how much more D.D. would close it at their own scoring rate. */
@@ -564,7 +576,7 @@ function eventSheet(E, all) {
     header: C.map(c => (c.rd ? c.rd.label + ' ' : c.g === 'gt' ? 'Official ' : c.g === 'gw' ? 'What-if ' : '') + c.h),
     rows: R.map(d => C.map(c => val(c, d))),
     cols: C.map(c => ({ fmt: fmtOf(c) })),
-    notes: ['NP = no place in that round, as published (exhibition entries show this way); NP* = a staff correction counts it.', ...ck] };
+    notes: [...(E.rounds.length > 1 ? ['Place in a later round ranks that round\'s score alone; the first Place column is the official overall place.'] : []), 'NP = no place in that round, as published (exhibition entries show this way); NP* = a staff correction counts it.', ...ck] };
 }
 async function downloadXlsx(only) {
   try {
