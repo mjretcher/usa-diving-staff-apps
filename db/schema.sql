@@ -1684,3 +1684,76 @@ BEGIN
     GRANT SELECT, INSERT, UPDATE, DELETE ON ncaa.region_maps TO usad_app;
   END IF;
 END $$;
+
+-- ============================================================================
+-- hp_results — staff corrections for the Meet Results workspace (meet-results/)
+--
+-- Official results stay exactly as DiveMeets published them in core.result_phases.
+-- These tables hold the rare staff corrections layered on top, each with who
+-- made it, when and why, so any list built from them can be re-checked:
+--   athlete_status      one row per athlete: citizenship as confirmed by staff
+--                       ('us' or 'not_eligible'). No row = not verified.
+--   result_corrections  one row per result a staff member says DiveMeets got
+--                       wrong, e.g. a U.S. diver printed as an exhibition entry.
+--                       removed_at marks a correction taken back (never deleted).
+--   manual_results      results typed or pasted in by staff for meets not yet
+--                       scraped. Shown as "entered by hand" until a scraped copy
+--                       exists.
+-- usad_app (the browser role) gets these three tables and nothing else here.
+-- ============================================================================
+CREATE SCHEMA IF NOT EXISTS hp_results;
+
+CREATE TABLE IF NOT EXISTS hp_results.athlete_status (
+    diver_id     TEXT PRIMARY KEY,
+    diver_name   TEXT,
+    citizenship  TEXT NOT NULL CHECK (citizenship IN ('us','not_eligible')),
+    note         TEXT,
+    changed_by   TEXT,
+    changed_at   TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS hp_results.result_corrections (
+    id            BIGSERIAL PRIMARY KEY,
+    meet_id       TEXT NOT NULL,
+    event_id      TEXT NOT NULL,
+    result_set_id TEXT NOT NULL,
+    diver_id      TEXT NOT NULL,
+    diver_name    TEXT,
+    correction    TEXT NOT NULL CHECK (correction IN ('counts_as_placed')),
+    note          TEXT,
+    changed_by    TEXT,
+    changed_at    TIMESTAMPTZ DEFAULT now(),
+    removed_at    TIMESTAMPTZ,
+    removed_by    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_hpr_corr_meet ON hp_results.result_corrections(meet_id);
+
+CREATE TABLE IF NOT EXISTS hp_results.manual_results (
+    id            BIGSERIAL PRIMARY KEY,
+    meet_name     TEXT NOT NULL,
+    meet_year     SMALLINT NOT NULL,
+    event_name    TEXT NOT NULL,
+    round_label   TEXT NOT NULL,
+    round_order   SMALLINT NOT NULL DEFAULT 1,
+    place         TEXT,
+    diver_name    TEXT NOT NULL,
+    team_name     TEXT,
+    round_score   NUMERIC(10,2),
+    dd            NUMERIC(8,3),
+    total_score   NUMERIC(10,2),
+    source_note   TEXT,
+    entered_by    TEXT,
+    entered_at    TIMESTAMPTZ DEFAULT now(),
+    removed_at    TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_hpr_manual_meet ON hp_results.manual_results(meet_name, meet_year);
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'usad_app') THEN
+    GRANT USAGE ON SCHEMA hp_results TO usad_app;
+    GRANT SELECT, INSERT, UPDATE ON hp_results.athlete_status, hp_results.result_corrections, hp_results.manual_results TO usad_app;
+    GRANT DELETE ON hp_results.athlete_status TO usad_app;
+    GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA hp_results TO usad_app;
+  END IF;
+END $$;

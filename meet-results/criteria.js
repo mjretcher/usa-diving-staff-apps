@@ -1,0 +1,17 @@
+/* Meet Results: selection criteria on file.
+   Read from the USA Diving International Team Selection Procedures page
+   (https://usadiving.org/events/international-team-selection-procedures) on 13 Dec 2026.
+   The published documents are the authority; these are summaries. Each entry keeps
+   the document link and its posted/amended date so a rule can be traced to its version.
+   calc: whether the workspace computes a list from it (Computed / Partly computed / Not computed / Not yet). */
+window.MR_CRITERIA = [
+{t:'2028 Olympic Games, Preliminary Notice',d:'Dated 12 Jun 2026, amended 24 Nov 2026',st:'Preliminary',calc:'Computed',u:'https://assets.contentstack.io/v3/assets/blteb7d012fc7ebef7f/blt1d17eaa564c35238/6b079a0ecb1a0ed8b98a52d5/LA28_Preliminary_Notice_FINAL_-_Diving_(amended).pdf',
+ r:['Trials qualifying meets: 2026 Nationals (5–11 Aug, Morgantown) and 2026 Winter Nationals (Dec, Midland). 2027 meets and a 2028 Last Chance event are expected later.','Individual: top 12 eligible U.S. citizens per Olympic event, by official final results. Foreign divers are left out of the count.','A diver already qualified does not pass the place to the next finisher. Qualifying is per event.','Synchro: top 3 eligible U.S. teams per event.','No score or D.D. standard is stated.']},
+{t:'2027 World Cup Series, Stops 1 and 2',d:'Posted 30 Nov 2026',st:'Final',calc:'Partly computed',u:'https://assets.contentstack.io/v3/assets/blteb7d012fc7ebef7f/blt531ef664b0ece51b/6b0d88da7b1d45e09fc5ae84/2027_World_Cup_Series-Stops_One_and_Two.pdf',
+ r:['Selection meet: 2026 Winter Nationals, final results.','Individual: top 2 eligible per event (3m, 10m). Tie-break: highest single list score in the final, then hit-dive consistency.','Synchro: top team. A next team only within 3% of the first; none below 3rd.','Divers must also meet World Aquatics minimum point standards at a listed 2026 event. This needs international results, entered by hand until scraped.','Mixed team and replacements are set by the HPD and coaches (not computed).']},
+{t:'2027 PanAm Aquatics Championships',d:'Posted 8 Dec 2026',st:'Final',calc:'Computed',u:'https://assets.contentstack.io/v3/assets/blteb7d012fc7ebef7f/blt60db686c4243b412/6b1886bc4bd60f93eed111c1/PanAm_Aquatics_Championships_Selection_Criteria.pdf',
+ r:['Selection meet: 2026 Winter Nationals, final placements. Barranquilla, 8–12 May 2027; the only qualifier for Pan Am Games quota places.','Individual: top 2 eligible per event, 1m, 3m and 10m. One event per athlete; open places pass down.','Junior divers need a 10m D.D. requirement at Winter Nationals to be considered for 10m.','Synchro teams added only if fewer than 5 quota-eligible athletes of a gender; priority and tie-break rules in section 2.3.']},
+{t:'2027 Pan American Games, Preliminary Notice',d:'Dated 12 Jun 2026',st:'Preliminary',calc:'Not yet',u:'https://assets.contentstack.io/v3/assets/blteb7d012fc7ebef7f/blt165660ad6b17f44a/2027 Pan American Games Athlete Preliminary Notice',
+ r:['Evaluation at the 2027 USA Diving Nationals. Selection rules are not published yet.']},
+{t:'2027 World Aquatics Recognized Events, Preliminary Notice',d:'Dated 16 Nov 2026',st:'Preliminary',calc:'Not computed',u:'https://assets.contentstack.io/v3/assets/blteb7d012fc7ebef7f/blt1ecc6e07e1792767/2027 World Aquatics Recognized Events_Preliminary Notice.pdf',
+ r:['Sheffield, Madrid, Rostock, Windsor (Feb–Apr 2027), pending budget. Based on recent domestic results such as 2026 Winter Nationals, plus readiness as judged by HP staff. No ranking rule stated.']}];
