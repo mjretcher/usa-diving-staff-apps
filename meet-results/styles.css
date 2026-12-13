@@ -168,3 +168,5 @@ body.hp-app .mr-main { max-width: 1600px; }
 .mr-wip { border-left-color: var(--status-replace); background: var(--status-replace-bg); }
 .mr-card .mr-sub .mr-tag { margin-left: 0; }
 .mr-tw td.t { white-space: normal; }
+.mr-judges { font-family: var(--font-mono); white-space: nowrap; color: var(--ink-3); }
+.mr-dives tr.mr-dsum td { font-weight: 700; border-top: 1px solid var(--line); color: var(--brand-blue); }

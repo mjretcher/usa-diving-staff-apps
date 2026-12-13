@@ -154,7 +154,7 @@ async function openMeet(id) {
   $('mrMeetHead').innerHTML = `<div class="mr-loading">Reading ${esc(m.name)}…</div>`; $('mrEvents').innerHTML = ''; $('mrEvent').innerHTML = '';
   let rows;
   try {
-    rows = m.src === 'hand' ? await loadHandRows(m) : (await nq(`SELECT event_id, result_set_id, sheet_key, diver_id, diver_name, diver2_name,
+    rows = m.src === 'hand' ? await loadHandRows(m) : (await nq(`SELECT event_id, result_set_id, sheet_key, diver_id, diver_name, diver2_id, diver2_name,
         team_name, nat, place, posted_score, phase_score_from_dives, phase_dive_count, phase_dd_sum, score_is_cumulative,
         score_analysis_mode, gender, discipline, event_level, age_group, event_round, round_stage, is_synchronized
       FROM core.result_phases WHERE meet_id = $1`, [m.id])).rows;
@@ -175,7 +175,7 @@ async function loadHandRows(m) {
     return { event_id: x.event_name, event_round: x.event_name, result_set_id: String(x.round_order), round_stage: x.round_label,
       diver_id: 'hand:' + x.diver_name.toLowerCase(), diver_name: x.diver_name, team_name: x.team_name, place: /^\d+(\.\d+)?$/.test(x.place || '') ? x.place : null,
       placeText: x.place, posted_score: tot ?? rs, phase_score_from_dives: rs, phase_dd_sum: x.dd, phase_dive_count: null,
-      score_is_cumulative: tot != null && rs != null && Math.abs(tot - rs) > 0.004, score_analysis_mode: 'Entered by hand' };
+      score_is_cumulative: tot != null && rs != null && Math.abs(tot - rs) > 0.004, score_analysis_mode: 'Entered by hand', is_synchronized: /synchro/i.test(x.event_name) };
   });
 }
 
@@ -214,7 +214,8 @@ function buildEvents(rows) {
     const cnt = {}; for (const rd of rounds) { cnt[rd.stage] = (cnt[rd.stage] || 0) + 1; rd.label = seen[rd.stage] > 1 ? rd.stage + ' ' + cnt[rd.stage] : rd.stage; }
     const divers = new Map();
     for (const r of rs) {
-      const did = String(r.diver_id);
+      // A synchro team is the pair: the same diver can dive with two partners in one event.
+      const did = String(r.diver_id) + (r.diver2_id ? '+' + r.diver2_id : '');
       let d = divers.get(did);
       if (!d) { d = { id: did, name: r.diver_name || '', name2: r.diver2_name || '', team: r.team_name || '', nat: r.nat || '', r: {} }; divers.set(did, d); }
       const k = String(r.result_set_id);
@@ -223,6 +224,9 @@ function buildEvents(rows) {
       const phase = num(r.phase_score_from_dives), posted = num(r.posted_score);
       const cell = { place: num(r.place), placeText: r.placeText, posted, cum, dd: num(r.phase_dd_sum), nd: num(r.phase_dive_count),
         score: phase != null ? phase : (!cum ? posted : null), mode: r.score_analysis_mode || '', sheet: r.sheet_key, team: r.team_name || '' };
+      // A result-only page gives the posted total but not the round's own score; after the first round that total
+      // may include earlier rounds, so the round score stays blank until the carry-over rule is known.
+      if (/result-only/i.test(cell.mode) && rounds.findIndex(rd => rd.key === k) > 0) { cell.score = null; cell.derivable = true; }
       if (!prev || (prev.score == null && cell.score != null)) d.r[k] = cell;
     }
     const list = [...divers.values()];
@@ -233,12 +237,24 @@ function buildEvents(rows) {
       const L = d.last ? d.r[d.last.key] : {};
       d.place = L.place; d.total = L.posted; d.noPlace = L.place == null && L.posted != null && (!L.placeText || /^E$/i.test(L.placeText));
       if (L.team) d.team = L.team;
-      d.corrected = d.noPlace && !!corrFor(eid, d.last.key, d.id);
+      d.corrected = d.noPlace && !!corrFor(eid, d.last.key, d.id.split('+')[0]);
     }
     list.sort((a, b) => b.lastIdx - a.lastIdx || (b.total ?? -1) - (a.total ?? -1) || (a.place ?? 999) - (b.place ?? 999));
     const r0 = rs[0] || {};
+    const carry = carryOver(rounds, list);
+    // Fill those blanks from the rule the other divers in the event follow (shown with a * in the grid).
+    for (const c of carry) {
+      if (c.kind !== 'all' && c.kind !== 'prev') continue;
+      const i = c.i, k = rounds[i].key;
+      for (const d of list) {
+        const cell = d.r[k]; if (!cell || !cell.derivable || cell.posted == null) continue;
+        const before = (c.kind === 'all' ? rounds.slice(0, i) : [rounds[i - 1]]).map(rd => d.r[rd.key]);
+        if (before.some(b => !b || b.score == null)) continue;
+        cell.score = Math.round((cell.posted - before.reduce((t, b) => t + b.score, 0)) * 100) / 100; cell.derived = true;
+      }
+    }
     evs.push({ id: eid, title: eventTitle(rs), rounds, divers: list, gender: r0.gender, discipline: r0.discipline,
-      level: r0.event_level, age: r0.age_group, sync: truthy(r0.is_synchronized) || /^Synchro/i.test(r0.discipline || ''), carry: carryOver(rounds, list) });
+      level: r0.event_level, age: r0.age_group, sync: truthy(r0.is_synchronized) || /^Synchro/i.test(r0.discipline || ''), carry });
   }
   const ord = (e) => [e.sync ? 1 : 0, e.level === 'Senior' ? 0 : 1, e.age || '', e.gender || '', e.discipline || ''].join('|');
   evs.sort((a, b) => ord(a) < ord(b) ? -1 : ord(a) > ord(b) ? 1 : 0);
@@ -324,6 +340,8 @@ function checks(E) {
   if (np.length) out.push(`${np.length} with no place in their last round (DiveMeets marks exhibition entries this way): ${np.map(d => esc(d.name) + (d.corrected ? ' <b>(corrected: counts)</b>' : '')).join(', ')}. Open a diver to correct a mistake.`);
   const ro = E.divers.filter(d => Object.values(d.r).some(x => /result-only/i.test(x.mode)));
   if (ro.length) out.push(`${ro.length} result${ro.length > 1 ? 's' : ''} came from a result-only page, so D.D. and round scores can be blank.`);
+  const der = E.divers.filter(d => Object.values(d.r).some(x => x.derived));
+  if (der.length) out.push(`Round score worked out as total minus earlier rounds for ${der.map(d => esc(val({ k: 'name' }, d))).join(', ')}, using the carry-over rule above.`);
   if (E.rounds.length > 1) {
     // Only compare rounds with the same number of dives: a different count means a different set of dives, not a changed list.
     const ch = E.divers.filter(d => { const c = E.rounds.map(rd => d.r[rd.key]).filter(x => x && x.dd != null); const v = c.filter(x => x.nd && x.nd === c[0].nd).map(x => x.dd); return v.length > 1 && v.some(x => Math.abs(x - v[0]) > 0.001); });
@@ -337,7 +355,7 @@ function renderMeet() {
   const m = S.meet;
   $('mrMeetHead').innerHTML = `<div class="mr-mh"><div><h2>${esc(m.name)}</h2><div class="mr-sub">${esc(m.cat)} · ${m.year} · ${S.events.length} events · ${m.src === 'hand' ? 'entered by hand' : 'DiveMeets results, official as published'}</div></div>
     <div class="mr-btns">${S.hpReady ? `<button type="button" class="btn btn-sm" id="mrStatus">${inProgress(m) ? 'Mark complete' : 'Mark not complete yet'}</button>` : ''}<button type="button" class="btn btn-sm" id="mrXlsx">Download meet (Excel)</button></div></div>
-    ${inProgress(m) ? `<div class="mr-checks mr-wip"><b>Not complete yet.</b> Results are still coming in; events without a final are not finished. ${(() => { const st = statusOf(m); return st ? `<span class="mr-sub">(${esc(st.changed_by || 'staff')}, ${esc(String(st.changed_at || '').slice(0, 10))}${st.note ? ': ' + esc(st.note) : ''})</span>` : ''; })()}</div>` : ''}`;
+    ${inProgress(m) ? `<div class="mr-checks mr-wip"><b>Not complete yet.</b> Results are still coming in; events without a final are not finished. </div>` : ''}`;
   $('mrEvents').innerHTML = S.events.map((e, i) => `<button type="button" role="tab" class="mr-evtab${i === S.cur ? ' on' : ''}" data-ev="${i}" aria-selected="${i === S.cur}">${esc(e.title)}</button>`).join('');
   renderEvent();
 }
@@ -378,26 +396,43 @@ function detailHtml(E, d) {
   const dives = dv === undefined ? '<div class="mr-sub">Reading dives…</div>' : !dv.length ? '<div class="mr-sub">No dive-by-dive sheet on file for this event.</div>' :
     E.rounds.filter(rd => dv.some(x => String(x.result_set_id) === rd.key)).map(rd => {
       const ds = dv.filter(x => String(x.result_set_id) === rd.key);
-      return `<div class="mr-dives"><div class="mr-dives-h">${esc(rd.label)}</div><table><thead><tr><th>#</th><th class="t">Dive</th><th class="t">Height</th><th>D.D.</th><th>Judges' net</th><th>Dive score</th></tr></thead><tbody>${ds.map(x =>
-        `<tr><td>${esc(x.dive_order)}</td><td class="t">${esc(x.dive_number)}</td><td class="t">${esc(x.height || '')}</td><td>${x.dd != null ? Number(x.dd).toFixed(1) : ''}</td><td>${f2(num(x.net_score))}</td><td>${f2(num(x.score))}</td></tr>`).join('')}</tbody></table></div>`;
+      const hasJ = ds.some(x => x.judges_scores), hasV = ds.some(x => /^[VO]$/.test(x.optional_voluntary || '')) && (E.sync || ds.some(x => x.optional_voluntary === 'V'));
+      const tot = ds.reduce((a, x) => a + (num(x.score) || 0), 0), ddSum = ds.reduce((a, x) => a + (num(x.dd) || 0), 0);
+      return `<div class="mr-dives"><div class="mr-dives-h">${esc(rd.label)}</div><table><thead><tr><th>#</th><th class="t">Dive</th>${hasV ? '<th class="t" title="V = voluntary, O = optional">V/O</th>' : ''}<th class="t">Height</th><th>D.D.</th>${hasJ ? '<th class="t">Judges</th>' : ''}<th>Net</th><th>Dive score</th></tr></thead><tbody>${ds.map(x =>
+        `<tr><td>${esc(x.dive_order)}</td><td class="t">${esc(undouble(x.dive_number))}</td>${hasV ? `<td class="t">${esc(x.optional_voluntary || '')}</td>` : ''}<td class="t">${esc(undouble(x.height))}</td><td>${x.dd != null ? Number(x.dd).toFixed(1) : ''}</td>${hasJ ? `<td class="t mr-judges">${esc(judgesText(x.judges_scores))}</td>` : ''}<td>${f2(num(x.net_score))}</td><td>${f2(num(x.score))}</td></tr>`).join('')}
+        <tr class="mr-dsum"><td></td><td class="t">Round</td>${hasV ? '<td></td>' : ''}<td></td><td>${ddSum.toFixed(1)}</td>${hasJ ? '<td></td>' : ''}<td></td><td>${f2(tot)}</td></tr></tbody></table></div>`;
     }).join('');
   const hand = S.meet.src === 'hand';
-  const cit = hand ? '' : `<div class="mr-fix"><b>Citizenship:</b> ${st ? (st.citizenship === 'us' ? 'U.S. citizen' : 'Not eligible') + ` <span class="mr-sub">(${esc(st.changed_by || 'staff')}, ${esc(String(st.changed_at || '').slice(0, 10))}${st.note ? ': ' + esc(st.note) : ''})</span>` : 'Not verified'}
+  const cit = hand || E.sync ? '' : `<div class="mr-fix"><b>Citizenship:</b> ${st ? (st.citizenship === 'us' ? 'U.S. citizen' : 'Not eligible') + ` <span class="mr-sub">(${esc(st.changed_by || 'staff')}, ${esc(String(st.changed_at || '').slice(0, 10))}${st.note ? ': ' + esc(st.note) : ''})</span>` : 'Not verified'}
      <button type="button" class="mr-link" data-cit="us">Mark U.S. citizen</button> <button type="button" class="mr-link" data-cit="not_eligible">Mark not eligible</button>${st ? ' <button type="button" class="mr-link" data-cit="clear">Clear</button>' : ''}</div>`;
-  const c = d.noPlace && !hand ? corrFor(E.id, d.last.key, d.id) : null;
+  const c = d.noPlace && !hand ? corrFor(E.id, d.last.key, d.id.split('+')[0]) : null;
   const fix = d.noPlace && !hand ? `<div class="mr-fix"><b>No place in the ${esc(d.last.label.toLowerCase())}.</b> DiveMeets published this result without a place, usually because it was an exhibition entry. ${c ? `<b>Corrected: counts as a placed result</b> <span class="mr-sub">(${esc(c.changed_by || 'staff')}, ${esc(String(c.changed_at || '').slice(0, 10))}${c.note ? ': ' + esc(c.note) : ''})</span> <button type="button" class="mr-link" data-uncorr="${esc(c.id)}">Undo</button>` : `<button type="button" class="mr-link" data-corr="1">Correct: count this result</button>`} Official places stay as printed; lists that use this result recalculate.</div>` : '';
   return `<div class="mr-detail">${fix}${cit}${dives}</div>`;
 }
 async function loadDives(E, d) {
   const key = E.id + '|' + d.id;
-  if (S.dives[key] !== undefined || S.meet.src === 'hand') { if (S.meet.src === 'hand') S.dives[key] = []; return; }
+  if (S.dives[key] !== undefined) return;
   try {
-    const r = await nq(`SELECT result_set_id, dive_order, dive_number, height, dd, score, net_score
-      FROM core.dive_sheets WHERE meet_id = $1 AND event_id = $2 AND diver_id = $3 ORDER BY result_set_id, dive_order`, [S.meet.id, E.id, d.id]);
-    S.dives[key] = r.rows;
+    if (S.meet.src === 'hand') {
+      const r = await nq(`SELECT round_label, dive_order, dive_number, height, dd, judges AS judges_scores, net_score, score, optional_voluntary
+        FROM hp_results.manual_dives WHERE removed_at IS NULL AND meet_name = $1 AND meet_year = $2 AND event_name = $3 AND diver_name = $4 ORDER BY id`,
+        [S.meet.name, String(S.meet.year), E.id, d.name]);
+      S.dives[key] = r.rows.map(x => ({ ...x, result_set_id: (E.rounds.find(rd => rd.stage === x.round_label) || {}).key }));
+    } else {
+      const sheets = [...new Set(Object.values(d.r).map(c => c.sheet).filter(Boolean).map(String))];
+      const r = E.sync && sheets.length
+        ? await nq(`SELECT result_set_id, dive_order, dive_number, height, dd, score, net_score, judges_scores, optional_voluntary
+            FROM core.dive_sheets WHERE meet_id = $1 AND event_id = $2 AND sheet_key = ANY($3::text[]) ORDER BY result_set_id, dive_order`, [S.meet.id, E.id, '{' + sheets.join(',') + '}'])
+        : await nq(`SELECT result_set_id, dive_order, dive_number, height, dd, score, net_score, judges_scores, optional_voluntary
+            FROM core.dive_sheets WHERE meet_id = $1 AND event_id = $2 AND diver_id = $3 ORDER BY result_set_id, dive_order`, [S.meet.id, E.id, d.id.split('+')[0]]);
+      S.dives[key] = r.rows;
+    }
   } catch (e) { S.dives[key] = []; }
   if (S.open === d.id) renderEvent();
 }
+// "J1:8.5; J2:8.0" -> "8.5 8.0"
+const undouble = (v) => { const t = String(v ?? ''); const h = t.length / 2; return t.length % 2 === 0 && t.slice(0, h) === t.slice(h) ? t.slice(0, h) : t; };
+const judgesText = (j) => String(j || '').split(/;\s*/).map(x => x.replace(/^J\d+:/, '').trim()).filter(Boolean).join('  ');
 
 /* ---------- Saving (who / why) ---------- */
 function askReason(title, help, cb) {
@@ -434,7 +469,7 @@ async function refreshOverlays() {
   if (!$('vTrials').hidden) renderTrials();
 }
 function buildEventsAgain() {
-  for (const E of S.events) for (const d of E.divers) d.corrected = d.noPlace && !!corrFor(E.id, d.last.key, d.id);
+  for (const E of S.events) for (const d of E.divers) d.corrected = d.noPlace && !!corrFor(E.id, d.last.key, d.id.split('+')[0]);
   return S.events;
 }
 
@@ -459,6 +494,15 @@ function loadXlsx() {
   if (window.XLSX) return Promise.resolve(window.XLSX);
   return new Promise((ok, bad) => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'; s.onload = () => ok(window.XLSX); s.onerror = () => bad(new Error('Excel library did not load')); document.head.appendChild(s); });
 }
+async function allDives() {
+  try {
+    if (S.meet.src === 'hand') return (await nq(`SELECT event_name AS event_id, round_label, diver_name, NULL AS diver2_name, NULL AS team_name, dive_order, dive_number, optional_voluntary, height, dd, judges AS judges_scores, net_score, score
+      FROM hp_results.manual_dives WHERE removed_at IS NULL AND meet_name = $1 AND meet_year = $2 ORDER BY event_name, id`, [S.meet.name, String(S.meet.year)])).rows;
+    return (await nq(`SELECT s.event_id, s.result_set_id, s.diver_name, p.diver2_name, s.team_name, s.dive_order, s.dive_number, s.optional_voluntary, s.height, s.dd, s.judges_scores, s.net_score, s.score
+      FROM core.dive_sheets s LEFT JOIN core.result_phases p ON p.meet_id = s.meet_id AND p.event_id = s.event_id AND p.result_set_id = s.result_set_id AND p.diver_id = s.diver_id
+      WHERE s.meet_id = $1 ORDER BY s.event_id, s.result_set_id, s.diver_name, s.dive_order`, [S.meet.id])).rows;
+  } catch (e) { return []; }
+}
 async function downloadXlsx() {
   try {
     const X = await loadXlsx(); const wb = X.utils.book_new(); const used = new Set();
@@ -466,6 +510,16 @@ async function downloadXlsx() {
       const M = matrix(E, true).map(r => r.map(v => (v !== '' && /^-?\d+(\.\d+)?$/.test(v)) ? Number(v) : v));
       let n = fileSafe(E.title).slice(0, 31) || 'Event'; let k = 2; while (used.has(n)) n = (fileSafe(E.title).slice(0, 28) + ' ' + k++); used.add(n);
       X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet([[S.meet.name + ' · ' + E.title], [], ...M]), n);
+    }
+    // Every dive at the meet on one sheet, so staff can filter and pivot it.
+    const D = await allDives();
+    if (D.length) {
+      const evTitle = Object.fromEntries(S.events.map(E => [E.id, E.title]));
+      const rdLabel = {}; S.events.forEach(E => E.rounds.forEach(rd => { rdLabel[E.id + '|' + rd.key] = rd.label; }));
+      const head = ['Event', 'Round', 'Diver', 'Partner', 'Club', 'Dive #', 'Dive', 'V/O', 'Height', 'D.D.', 'Judges', 'Net', 'Dive score'];
+      const rows = D.map(x => [evTitle[x.event_id] || x.event_id, x.round_label || rdLabel[x.event_id + '|' + x.result_set_id] || x.result_set_id, x.diver_name, x.diver2_name || '', x.team_name || '',
+        num(x.dive_order), undouble(x.dive_number), x.optional_voluntary || '', undouble(x.height), num(x.dd), judgesText(x.judges_scores), num(x.net_score), num(x.score)]);
+      X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet([[S.meet.name + ' · every dive'], [], head, ...rows]), 'All dives');
     }
     X.writeFile(wb, fileSafe(S.meet.name) + ' results.xlsx');
   } catch (e) { toast('Could not build the Excel file: ' + e.message); }
@@ -689,7 +743,7 @@ EV.addEventListener('click', e => {
   if (d && t.closest('[data-cit]')) { setCitizenship(d, t.closest('[data-cit]').dataset.cit); return; }
   if (d && t.closest('[data-corr]')) {
     askReason('Count this result', `${d.name}, ${E.title}, ${d.last.label}. DiveMeets gave no place; this counts the result in lists such as the Trials list.`, async (w, y) => {
-      await nq(`INSERT INTO hp_results.result_corrections (meet_id, event_id, result_set_id, diver_id, diver_name, correction, note, changed_by) VALUES ($1,$2,$3,$4,$5,'counts_as_placed',$6,$7)`, [S.meet.id, E.id, d.last.key, d.id, d.name, y || null, w]);
+      await nq(`INSERT INTO hp_results.result_corrections (meet_id, event_id, result_set_id, diver_id, diver_name, correction, note, changed_by) VALUES ($1,$2,$3,$4,$5,'counts_as_placed',$6,$7)`, [S.meet.id, E.id, d.last.key, d.id.split('+')[0], d.name, y || null, w]);
       TR = null; await refreshOverlays(); toast('Saved.');
     });
     return;
