@@ -423,7 +423,8 @@ function renderEvent() {
   $('mrEvent').innerHTML = `<div class="mr-evhead"><h3>${esc(E.title)}</h3><div class="mr-btns">
       ${toggles.map(([k, l]) => `<button type="button" class="mr-tog" data-tog="${esc(k)}" aria-pressed="${S.show[k] !== false}">${esc(l)}</button>`).join('')}
       ${cutControl(E)}
-      <button type="button" class="btn btn-sm" id="mrCopy">Copy table</button><button type="button" class="btn btn-sm" id="mrCsv">CSV</button><button type="button" class="btn btn-sm btn-primary" id="mrXlsxEv">Excel</button></div></div>
+      <button type="button" class="btn btn-sm" id="mrCopy">Copy table</button><button type="button" class="btn btn-sm" id="mrCsv">CSV</button><button type="button" class="btn btn-sm btn-primary" id="mrXlsxEv">Excel</button><button type="button" class="btn btn-sm" id="mrDetBtn" aria-expanded="${!!S.detOpen}">Detailed results</button></div></div>
+    ${S.detOpen ? detBar(E) : ''}
     <div class="mr-flow">${E.rounds.map((rd, i) => `<span class="mr-rchip g${i % 3}">${esc(rd.label)} · ${E.divers.filter(d => d.r[rd.key]).length}</span>`).join('<span class="mr-arrow">→</span>')}</div>
     ${ck.length ? `<div class="mr-checks"><b>About this event</b><ul>${ck.map(c => `<li>${c}</li>`).join('')}</ul></div>` : ''}
     <div class="mr-grid"><table id="mrTable"><thead>
@@ -555,13 +556,109 @@ const csv = (M) => M.map(r => r.map(v => /[",\n]/.test(v) ? '"' + String(v).repl
 const fileSafe = (s) => String(s).replace(/[\\/?*[\]:"<>|]/g, '').trim();
 function download(name, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
 async function allDives() {
+  if (S.allDives && S.allDives.meet === S.meet.id) return S.allDives.rows;
+  const rows = await allDivesNow();
+  S.allDives = { meet: S.meet.id, rows };
+  return rows;
+}
+async function allDivesNow() {
   try {
-    if (S.meet.src === 'hand') return (await nq(`SELECT event_name AS event_id, round_label, diver_name, NULL AS diver2_name, NULL AS team_name, dive_order, dive_number, optional_voluntary, height, dd, judges AS judges_scores, net_score, score
+    if (S.meet.src === 'hand') return (await nq(`SELECT event_name AS event_id, round_label, NULL AS diver_id, diver_name, NULL AS diver2_name, NULL AS team_name, dive_order, dive_number, optional_voluntary, height, dd, judges AS judges_scores, net_score, score
       FROM hp_results.manual_dives WHERE removed_at IS NULL AND meet_name = $1 AND meet_year = $2 ORDER BY event_name, id`, [S.meet.name, String(S.meet.year)])).rows;
-    return (await nq(`SELECT s.event_id, s.result_set_id, s.diver_name, p.diver2_name, s.team_name, s.dive_order, s.dive_number, s.optional_voluntary, s.height, s.dd, s.judges_scores, s.net_score, s.score
+    return (await nq(`SELECT s.event_id, s.result_set_id, s.diver_id, s.diver_name, p.diver2_name, s.team_name, s.dive_order, s.dive_number, s.optional_voluntary, s.height, s.dd, s.judges_scores, s.net_score, s.score
       FROM core.dive_sheets s LEFT JOIN core.result_phases p ON p.meet_id = s.meet_id AND p.event_id = s.event_id AND p.result_set_id = s.result_set_id AND p.diver_id = s.diver_id
       WHERE s.meet_id = $1 ORDER BY s.event_id, s.result_set_id, s.diver_name, s.dive_order`, [S.meet.id])).rows;
   } catch (e) { return []; }
+}
+/* ---------- Detailed results for a whole round or event (DiveMeets detailed-results style) ---------- */
+function detBar(E) {
+  const k = S.detRd && (S.detRd === 'all' || E.rounds.some(r => r.key === S.detRd)) ? S.detRd : E.rounds[E.rounds.length - 1].key;
+  return `<div class="mr-detbar"><b>Detailed results</b> every dive, every judge, for
+    <select id="mrDetRd" class="hp-input" aria-label="Round">${E.rounds.map(r => `<option value="${esc(r.key)}"${r.key === k ? ' selected' : ''}>${esc(r.label)}</option>`).join('')}${E.rounds.length > 1 ? `<option value="all"${k === 'all' ? ' selected' : ''}>All rounds</option>` : ''}</select>
+    <button type="button" class="btn btn-sm btn-primary" id="mrDetPrint">Print or save as PDF</button><button type="button" class="btn btn-sm" id="mrDetXlsx">Excel</button><button type="button" class="btn btn-sm" id="mrDetCsv">CSV</button>
+    <span class="mr-sub" id="mrDetMsg"></span></div>`;
+}
+const detKeyOf = (E) => { const sel = document.getElementById('mrDetRd'); return sel ? sel.value : E.rounds[E.rounds.length - 1].key; };
+const nkey = (s) => String(s || '').toLowerCase().replace(/[^a-z]/g, '');
+// Blocks: one per diver per round, in round order and then by place in that round.
+async function detBlocks(E, which) {
+  const D = (await allDives()).filter(x => String(x.event_id) === String(E.id));
+  const rounds = which === 'all' ? E.rounds : E.rounds.filter(r => r.key === which);
+  const rdOf = (x) => x.round_label ? (E.rounds.find(r => r.stage === x.round_label || r.label === x.round_label) || {}).key : String(x.result_set_id);
+  const out = [];
+  for (const rd of rounds) {
+    const ds = D.filter(x => rdOf(x) === rd.key);
+    const divers = E.divers.filter(d => d.r[rd.key]).sort((a, b) => (a.r[rd.key].place ?? 999) - (b.r[rd.key].place ?? 999) || (b.r[rd.key].posted ?? -1) - (a.r[rd.key].posted ?? -1));
+    for (const d of divers) {
+      const c = d.r[rd.key], id0 = d.id.split('+')[0], nm = nkey(d.name + (d.name2 ? d.name2 : ''));
+      const dives = ds.filter(x => x.diver_id != null ? String(x.diver_id) === id0 : nkey(x.diver_name) === nm || nkey(x.diver_name) === nkey(d.name))
+        .sort((a, b) => (num(a.dive_order) || 0) - (num(b.dive_order) || 0));
+      out.push({ rd, d, c, dives, place: c.place != null ? fPlace(c.place) : (c.placeText || 'NP') });
+    }
+  }
+  return out;
+}
+const judgesArr = (j) => String(j || '').split(/;\s*/).map(x => x.replace(/^J\d+:/, '').trim()).filter(Boolean);
+async function detTable(E, which) {
+  const B = await detBlocks(E, which);
+  const nJ = Math.max(0, ...B.flatMap(b => b.dives.map(x => judgesArr(x.judges_scores).length)));
+  const header = ['Round', 'Round place', 'Official place', 'Diver', 'Club', 'Dive #', 'Dive', 'V/O', 'Height', 'D.D.', ...Array.from({ length: nJ }, (_, i) => 'J' + (i + 1)), 'Net', 'Dive score', 'Round score', 'Total after round'];
+  const rows = [];
+  for (const b of B) {
+    const off = b.c.officialPlace !== undefined ? b.c.officialPlace : b.c.place;
+    const base = [b.rd.label, b.place, off != null ? off : (b.c.placeText || ''), b.d.name + (b.d.name2 ? ' / ' + b.d.name2 : ''), b.d.team];
+    if (!b.dives.length) { rows.push([...base, '', 'no dive sheet on file', '', '', '', ...Array(nJ).fill(''), '', '', b.c.score ?? '', b.c.posted ?? '']); continue; }
+    b.dives.forEach(x => { const j = judgesArr(x.judges_scores); rows.push([...base, num(x.dive_order), undouble(x.dive_number), x.optional_voluntary || '', undouble(x.height), num(x.dd), ...Array.from({ length: nJ }, (_, i) => j[i] != null ? num(j[i]) ?? j[i] : ''), num(x.net_score), num(x.score), b.c.score ?? '', b.c.posted ?? '']); });
+  }
+  return { B, nJ, header, rows };
+}
+function detTitle(E, which) { return E.title + ': ' + (which === 'all' ? 'all rounds' : (E.rounds.find(r => r.key === which) || {}).label || '') + ' detailed results'; }
+async function detPrint(E, which) {
+  const w = window.open('', '_blank'); if (!w) { toast('The browser blocked the new window. Allow pop-ups for this site.'); return; }
+  w.document.write('<p style="font:14px Inter,sans-serif;padding:20px">Building the detailed results…</p>');
+  const { B, nJ } = await detTable(E, which);
+  const logo = new URL('../shared/images/logo-white-horizontal.png', location.href).href;
+  const head = `<tr><th>#</th><th class="t">Dive</th><th class="t">Height</th>${B.some(b => b.dives.some(x => /^[VO]$/.test(x.optional_voluntary || ''))) ? '<th class="t">V/O</th>' : ''}<th>D.D.</th>${Array.from({ length: nJ }, (_, i) => `<th>J${i + 1}</th>`).join('')}<th>Net</th><th>Score</th></tr>`;
+  const hasV = /V\/O/.test(head);
+  let curRd = '';
+  const body = B.map(b => {
+    const rh = b.rd.key !== curRd ? `<h2>${esc(b.rd.label)}</h2>` : ''; curRd = b.rd.key;
+    const dd = b.dives.reduce((t, x) => t + (num(x.dd) || 0), 0);
+    return rh + `<section class="blk"><div class="bh"><span class="pl">${esc(b.place)}</span><span class="nm">${esc(b.d.name + (b.d.name2 ? ' / ' + b.d.name2 : ''))}</span><span class="cl">${esc(b.d.team || '')}</span>
+      <span class="sc">Round ${b.c.score != null ? f2(b.c.score) : '–'}${b.c.posted != null && b.c.posted !== b.c.score ? ` · Total ${f2(b.c.posted)}` : ''}</span></div>
+      ${b.dives.length ? `<table><thead>${head}</thead><tbody>${b.dives.map(x => { const j = judgesArr(x.judges_scores); return `<tr><td>${esc(x.dive_order)}</td><td class="t">${esc(undouble(x.dive_number))}</td><td class="t">${esc(undouble(x.height))}</td>${hasV ? `<td class="t">${esc(x.optional_voluntary || '')}</td>` : ''}<td>${num(x.dd) != null ? num(x.dd).toFixed(1) : ''}</td>${Array.from({ length: nJ }, (_, i) => `<td>${esc(j[i] ?? '')}</td>`).join('')}<td>${f2(num(x.net_score))}</td><td><b>${f2(num(x.score))}</b></td></tr>`; }).join('')}
+      <tr class="sum"><td></td><td class="t">Round</td><td></td>${hasV ? '<td></td>' : ''}<td>${dd.toFixed(1)}</td>${'<td></td>'.repeat(nJ + 1)}<td><b>${b.c.score != null ? f2(b.c.score) : ''}</b></td></tr></tbody></table>` : '<p class="none">No dive sheet on file for this round.</p>'}</section>`;
+  }).join('');
+  w.document.open();
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(S.meet.name + ' · ' + detTitle(E, which))}</title><style>
+    @page { size: letter portrait; margin: 0.45in; } * { box-sizing: border-box; }
+    body { font: 10.5px/1.35 Inter, Arial, sans-serif; color: #1B2033; margin: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .top { background: #171F69; color: #fff; padding: 12px 16px; display: flex; align-items: center; gap: 16px; border-bottom: 4px solid #009AC7; }
+    .top img { height: 26px; } .top h1 { font: 700 19px 'Barlow Condensed', Arial Narrow, sans-serif; margin: 0; letter-spacing: .02em; } .top p { margin: 2px 0 0; font-size: 11px; opacity: .85; }
+    h2 { font: 700 15px 'Barlow Condensed', Arial Narrow, sans-serif; color: #171F69; text-transform: uppercase; letter-spacing: .05em; margin: 14px 0 4px; border-bottom: 2px solid #171F69; }
+    .blk { break-inside: avoid; margin: 8px 0 10px; } .bh { display: flex; gap: 10px; align-items: baseline; background: #E6F2FA; padding: 4px 8px; border-left: 4px solid #171F69; }
+    .pl { font-weight: 800; min-width: 26px; color: #171F69; } .nm { font-weight: 700; } .cl { color: #5B6478; flex: 1; } .sc { font-weight: 700; color: #171F69; white-space: nowrap; }
+    table { width: 100%; border-collapse: collapse; margin-top: 2px; } th, td { padding: 2px 6px; text-align: right; border-bottom: 1px solid #E3E6EF; font-variant-numeric: tabular-nums; }
+    th { font-size: 9px; text-transform: uppercase; color: #5B6478; letter-spacing: .04em; } .t { text-align: left; } tr.sum td { border-bottom: 0; color: #171F69; } .none { color: #5B6478; margin: 4px 8px; }
+    .foot { margin-top: 12px; color: #5B6478; font-size: 9px; }
+    @media screen { body { max-width: 900px; margin: 0 auto; padding: 16px; } .bar { margin: 0 0 10px; } .bar button { font: 600 12px Inter, sans-serif; padding: 6px 12px; background: #171F69; color: #fff; border: 0; border-radius: 6px; cursor: pointer; } }
+    @media print { .bar { display: none; } }
+  </style></head><body><div class="bar"><button onclick="window.print()">Print or save as PDF</button></div>
+  <div class="top"><img src="${logo}" alt="USA Diving"><div><h1>${esc(detTitle(E, which))}</h1><p>${esc(S.meet.name)} · ${esc(String(S.meet.year))}${S.meet.src === 'hand' ? ' · entered from the official PDFs' : ''}</p></div></div>
+  ${body || '<p class="none">No results for this round.</p>'}
+  <p class="foot">Places in a later round rank that round's score alone; "Total" is the posted total after the round. E = exhibition, NP = no place as published. Downloaded ${esc(new Date().toLocaleString())}.</p>
+  <script>window.onload = () => setTimeout(() => window.print(), 300);<\/script></body></html>`);
+  w.document.close();
+}
+async function detDownload(E, which, kind) {
+  try {
+    const { header, rows, nJ } = await detTable(E, which);
+    const name = S.meet.name + ' ' + detTitle(E, which);
+    if (kind === 'csv') { window.USADX.csv(name, header, rows); return; }
+    const fmt = ['text', undefined, undefined, 'text', 'text', 'int', 'text', 'text', 'text', '0.0', ...Array(nJ).fill('0.0'), '0.00', '0.00', '0.00', '0.00'];
+    await window.USADX.xlsx(name, [{ name: 'Detailed results', title: detTitle(E, which), subtitle: S.meet.name + ' · ' + S.meet.year, header, rows, cols: fmt.map(f => ({ fmt: f })),
+      notes: ['Round place ranks that round\'s score alone; official place is the overall place as published. E = exhibition, NP = no place as published.'] }]);
+  } catch (e) { toast('Could not build the file: ' + e.message); }
 }
 function fmtOf(c) {
   if (c.k === 'name' || c.k === 'team') return 'text';
@@ -662,6 +759,7 @@ $('mrEvents').addEventListener('click', e => { const b = e.target.closest('[data
 const EV = $('mrEvent');
 EV.addEventListener('change', e => {
   if (e.target.id === 'mrCutPlace') { const p = +e.target.value; S.cut = p ? { place: p, rd: (S.cut && S.cut.rd) || (document.getElementById('mrCutRd') || {}).value } : null; renderEvent(); }
+  if (e.target.id === 'mrDetRd') { S.detRd = e.target.value; return; }
   if (e.target.id === 'mrCutRd') { S.cut = { place: (S.cut && S.cut.place) || 0, rd: e.target.value }; if (!S.cut.place) S.cut = { ...S.cut, place: 0 }; renderEvent(); }
 });
 EV.addEventListener('click', e => {
@@ -671,6 +769,10 @@ EV.addEventListener('click', e => {
   if (t.closest('[data-sort]')) { const k = t.closest('[data-sort]').dataset.sort; S.sort = S.sort && S.sort.k === k ? (S.sort.d > 0 ? { k, d: -1 } : null) : { k, d: 1 }; S.sel = null; renderEvent(); return; }
   if (t.id === 'mrCopy') { copyText(tsv(matrix(E, false)), 'Table copied. Paste it into Excel or an email.'); return; }
   if (t.id === 'mrXlsxEv') { downloadXlsx(S.cur); return; }
+  if (t.id === 'mrDetBtn') { S.detOpen = !S.detOpen; renderEvent(); return; }
+  if (t.id === 'mrDetPrint') { detPrint(E, detKeyOf(E)); return; }
+  if (t.id === 'mrDetXlsx') { detDownload(E, detKeyOf(E), 'xlsx'); return; }
+  if (t.id === 'mrDetCsv') { detDownload(E, detKeyOf(E), 'csv'); return; }
   if (t.id === 'mrCsv') { const M = matrix(E, false); window.USADX.csv(S.meet.name + ' ' + E.title, M[0], M.slice(1)); return; }
   const d = S.open && E.divers.find(x => x.id === S.open);
   if (d && t.closest('[data-cit]')) { setCitizenship(d, t.closest('[data-cit]').dataset.cit); return; }
