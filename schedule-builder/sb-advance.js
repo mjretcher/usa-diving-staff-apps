@@ -484,8 +484,10 @@ async function advImport(evId, fileList) {
     } else if (p.problems.length || mis || !p.rows.length) {
       UI.advMsg = { bad: true, lines: [`${f.name}: nothing was loaded.`].concat(p.problems.length ? p.problems : mis ? [mis] : ['No divers were read.']) };
     } else {
-      advSave(a => advPutRes(a, evId, { file: f.name, meet: p.meet, title: p.title, at: new Date().toISOString(), rows: p.rows, unranked: p.unranked || [] }));
+      const resObj = { file: f.name, meet: p.meet, title: p.title, at: new Date().toISOString(), rows: p.rows, unranked: p.unranked || [] };
+      advSave(a => advPutRes(a, evId, resObj));
       UI.advMsg = { bad: false, lines: [`${f.name}: ${p.rows.length} ${p.rows[0].pair ? 'teams' : 'divers'} read from "${p.title}"${p.meet ? ' (' + p.meet + ')' : ''}.`] };
+      const mr = await advToMeetResults(ev, resObj); if (mr) UI.advMsg.lines.push(mr);
     }
   } catch (e) {
     UI.advMsg = { bad: true, lines: [`${f.name}: ${e.message || 'could not be read'}`] };
@@ -525,8 +527,10 @@ async function advImportMany(fileList) {
       const hits = advAllEvents().map(x => x.ev).filter(ev => !advSheetFits(p.titleMeta, ev) && ev.round === want);
       if (hits.length !== 1) { log.push(`${f.name}: "${p.title}" ${hits.length ? 'fits ' + hits.length + ' events' : 'fits no ' + want.toLowerCase()} here. Drop it on its event below.`); continue; }
       const ev = hits[0];
-      advSave(a => advPutRes(a, ev.id, { file: f.name, meet: p.meet, title: p.title, at: new Date().toISOString(), rows: p.rows, unranked: p.unranked || [] }));
+      const resObj = { file: f.name, meet: p.meet, title: p.title, at: new Date().toISOString(), rows: p.rows, unranked: p.unranked || [] };
+      advSave(a => advPutRes(a, ev.id, resObj));
       log.push(`${f.name}: ${p.rows.length} read onto ${evName(ev)}.`);
+      const mr = await advToMeetResults(ev, resObj); if (mr) log.push(mr);
       UI.advEv = ev.id;
     } catch (e) { log.push(`${f.name}: ${e.message || 'could not be read'}`); }
   }
@@ -836,6 +840,43 @@ async function advDropAny(fileList) {
   for (const f of json) { try { await advLoadBundle(JSON.parse(await f.text()), f.name); } catch (e) { UI.advMsg = { bad: true, lines: [`${f.name}: ${e.message}`] }; render(); } }
   if (csv.length) await advLoadAges(csv);
   if (pdf.length) await advImportMany(pdf);
+}
+
+// ── MEET RESULTS ──────────────────────────────────────────────────────
+// A results PDF read here is also written to Meet Results (hp_results.manual_results),
+// so results are loaded once (Mike, Dec 2026). The meet name follows the PDF and is
+// matched to a meet already in Meet Results when only "Championships"/"Nationals"
+// wording differs. A new upload for the same event and round replaces the old rows
+// (they are kept, marked removed). Detailed dive-by-dive results are loaded separately.
+async function advToMeetResults(ev, res) {
+  if (typeof nq !== 'function' || !res || !res.rows || !res.rows.length) return '';
+  const meetPdf = String(res.meet || (S.meet && S.meet.name) || '').trim();
+  const year = +((meetPdf.match(/\b(20\d\d)\b/) || [])[1] || (typeof scheduleYear === 'function' ? scheduleYear() : new Date().getFullYear()));
+  const norm = (x) => String(x || '').toLowerCase().replace(/championships?/g, '').replace(/nationals?/g, 'national').replace(/[^a-z0-9]/g, '');
+  let meet = meetPdf;
+  try {
+    const have = await nq('SELECT DISTINCT meet_name FROM hp_results.manual_results WHERE meet_year = $1 AND removed_at IS NULL', [String(year)]);
+    const hit = have.rows.map(r => r.meet_name).find(m => norm(m) === norm(meetPdf)); if (hit) meet = hit;
+  } catch (e) { return 'Meet Results not updated: ' + (e.message || e); }
+  const event = String(res.title || evName(ev)).replace(/\s*\((Final|Prelims?|Preliminary|Semi-?finals?|Qualifier)[^)]*\)\s*$/i, '').trim();
+  const qual = ev.round === 'Qualifier' || /qualifier/i.test(meetPdf);
+  const round = qual ? 'Final' : (ev.round === 'Final' ? 'Final' : 'Prelim');
+  const order = round === 'Prelim' || qual ? 1 : 2;
+  const by = 'Schedule Builder (Advancement upload)';
+  const note = `DiveMeets results PDF "${res.file}" uploaded in Schedule Builder ${new Date().toISOString().slice(0, 10)}.`;
+  try {
+    await nq(`UPDATE hp_results.manual_results SET removed_at = now() WHERE removed_at IS NULL AND meet_name = $1 AND meet_year = $2 AND event_name = $3 AND round_label = $4`, [meet, String(year), event, round]);
+    const rows = res.rows.concat(res.unranked || []).filter(r => r && r.name);
+    for (let i = 0; i < rows.length; i += 60) {
+      const ch = rows.slice(i, i + 60), vals = [], P = [];
+      ch.forEach(r => { const b0 = P.length; vals.push('(' + Array.from({ length: 13 }, (_, j) => '$' + (b0 + j + 1)).join(',') + ')');
+        const nm = (r.names && r.names.length ? r.names : [r.name]).join(' / ');
+        P.push(meet, String(year), event, round, String(order), r.exh ? 'E' : (r.place != null ? String(r.place) : (r.mark || null)), nm, r.club || null,
+          r.total != null ? String(r.total) : null, r.dd != null ? String(r.dd) : null, r.total != null ? String(r.total) : null, note, by); });
+      await nq(`INSERT INTO hp_results.manual_results (meet_name, meet_year, event_name, round_label, round_order, place, diver_name, team_name, round_score, dd, total_score, source_note, entered_by) VALUES ${vals.join(',')}`, P);
+    }
+    return `Also saved to Meet Results: ${meet}, ${event} ${round.toLowerCase()} (${rows.length}).`;
+  } catch (e) { return 'Meet Results not updated: ' + (e.message || e); }
 }
 
 // ── UPLOAD LOG ────────────────────────────────────────────────────────
