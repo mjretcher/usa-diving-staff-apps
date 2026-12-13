@@ -1748,6 +1748,31 @@ CREATE TABLE IF NOT EXISTS hp_results.manual_results (
 );
 CREATE INDEX IF NOT EXISTS idx_hpr_manual_meet ON hp_results.manual_results(meet_name, meet_year);
 
+-- Dive-by-dive detail for hand-entered meets (from a DiveMeets "Event Detailed Results" PDF):
+-- one row per dive, with each judge's award as printed.
+CREATE TABLE IF NOT EXISTS hp_results.manual_dives (
+    id            BIGSERIAL PRIMARY KEY,
+    meet_name     TEXT NOT NULL,
+    meet_year     SMALLINT NOT NULL,
+    event_name    TEXT NOT NULL,
+    round_label   TEXT NOT NULL,
+    diver_name    TEXT NOT NULL,
+    dive_order    SMALLINT NOT NULL,
+    dive_number   TEXT NOT NULL,
+    height        TEXT,
+    dd            NUMERIC(4,2),
+    judges        TEXT,
+    net_score     NUMERIC(8,2),
+    score         NUMERIC(8,2),
+    running_total NUMERIC(10,2),
+    optional_voluntary TEXT,
+    source_note   TEXT,
+    entered_by    TEXT,
+    entered_at    TIMESTAMPTZ DEFAULT now(),
+    removed_at    TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_hpr_mdives_meet ON hp_results.manual_dives(meet_name, meet_year);
+
 -- Meet status: staff mark a meet "not complete yet" while results are still coming in.
 -- Keyed by meet name + year so it covers scraped and hand-entered meets alike.
 CREATE TABLE IF NOT EXISTS hp_results.meet_status (
@@ -1764,7 +1789,7 @@ DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'usad_app') THEN
     GRANT USAGE ON SCHEMA hp_results TO usad_app;
-    GRANT SELECT, INSERT, UPDATE ON hp_results.athlete_status, hp_results.result_corrections, hp_results.manual_results, hp_results.meet_status TO usad_app;
+    GRANT SELECT, INSERT, UPDATE ON hp_results.athlete_status, hp_results.result_corrections, hp_results.manual_results, hp_results.meet_status, hp_results.manual_dives TO usad_app;
     GRANT DELETE ON hp_results.athlete_status TO usad_app;
     GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA hp_results TO usad_app;
   END IF;
