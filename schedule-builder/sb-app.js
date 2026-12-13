@@ -3364,9 +3364,10 @@ function renderEditModal(timed){
   const cat=buildCatalog(S.meet.meetType);
   const sessUsed=new Set(sess.events.map(e=>`${e.level}|${e.gender}|${e.apparatus}|${e.round}`));
   const body=isPrac?renderEditPrac(sess,t,flights,buf):renderEditComp(sess,t,timed,intro,buf,cat,sessUsed);
+  const oaHead=!isPrac&&sessOnAir(sess)&&typeof renderOnAirHead==='function'?renderOnAirHead(sess):'';
   return`<div class="modal-bg edit-bg" onclick="if(event.target===this)closeEdit()">
     <div class="modal modal-lg" onclick="event.stopPropagation()" style="max-height:calc(100vh - 48px)">
-      <div class="modal-hd"><div><span class="modal-title">${esc(title)}</span><div style="font-size:11px;color:var(--tx3);margin-top:2px">${f12(t.warmupStartMinutes)} – ${f12(t.sessionEndMinutes)} · ${fdur(t.sessionEndMinutes-t.warmupStartMinutes)}</div></div><button class="modal-close" aria-label="Close" onclick="closeEdit()">×</button></div>
+      <div class="modal-hd ${oaHead?'oa-hd':''}"><div><span class="modal-title">${esc(title)}</span><div style="font-size:11px;color:var(--tx3);margin-top:2px">${f12(t.warmupStartMinutes)} – ${f12(t.sessionEndMinutes)} · ${fdur(t.sessionEndMinutes-t.warmupStartMinutes)}</div></div><button class="modal-close" aria-label="Close" onclick="closeEdit()">×</button>${oaHead}</div>
       <div class="modal-body" data-edit-body="1">${body}</div>
       <div class="modal-foot">
         <button class="btn btn-sm btn-gh" style="color:var(--red)" onclick="deleteSession('${sess.id}')">Delete session</button>
@@ -4225,10 +4226,12 @@ function renderEditPanel(timed){
   const cat=buildCatalog(S.meet.meetType);
   const sessUsed=new Set(sess.events.map(e=>`${e.level}|${e.gender}|${e.apparatus}|${e.round}`));
   const body=isPrac?renderEditPrac(sess,t,flights,buf):renderEditComp(sess,t,timed,intro,buf,cat,sessUsed);
+  const oaHead=!isPrac&&sessOnAir(sess)&&typeof renderOnAirHead==='function'?renderOnAirHead(sess):'';
   return`<div class="edit-panel open">
-    <div class="ep-head">
+    <div class="ep-head ${oaHead?'oa-hd':''}">
       <div><div class="ep-title">${esc(title)}</div><div class="ep-sub">${f12(t.warmupStartMinutes)} – ${f12(t.sessionEndMinutes)} · ${fdur(t.sessionEndMinutes-t.warmupStartMinutes)}</div></div>
       <button class="ep-close" aria-label="Close" onclick="closeEdit()">×</button>
+      ${oaHead}
     </div>
     <div class="ep-body" data-edit-body="1">${body}</div>
     <div class="ep-foot">
@@ -4429,6 +4432,24 @@ function renderEditComp(sess,t,timed,intro,buf,cat,sessUsed){
     <div><div style="font-size:10px;font-weight:700;color:var(--tx3);text-transform:uppercase;letter-spacing:.04em">Session window</div><div style="font-size:15px;font-weight:700;color:var(--tx);margin-top:2px;font-variant-numeric:tabular-nums">${f12(t.warmupStartMinutes)} – ${f12(t.sessionEndMinutes)}</div></div>
     <div style="text-align:right"><div style="font-size:10px;font-weight:700;color:var(--tx3);text-transform:uppercase;letter-spacing:.04em">Total</div><div style="font-size:15px;font-weight:700;color:var(--navy);margin-top:2px">${fdur(t.sessionEndMinutes-t.warmupStartMinutes)}</div></div>
   </div>`;
+  if(sessOnAir(sess)&&typeof renderOnAirEditor==='function'){
+    return renderOnAirEditor(sess,{
+      block:`${noteField(sess)}
+    <div class="fg2">
+      <div class="fg"><label class="fl">Warm-up start</label><input class="fi" type="time" value="${f24(sess.warmupStartMinutes)}" onchange="updSess('${sess.id}','warmupStartMinutes',pt(this.value))"/></div>
+      <div class="fg"><label class="fl">Warm-up length</label>
+      <div class="wu-hotrow">
+        ${[25,45,55].map(v=>`<button class="wu-hot ${Number(sess.warmupMinutes||55)===v?'on':''}" onclick="updSess('${sess.id}','warmupMinutes',${v})">${v}m</button>`).join('')}
+        <input class="fi wu-hotinp" type="number" min="0" step="5" value="${sess.warmupMinutes||55}" onchange="updSess('${sess.id}','warmupMinutes',this.value)"/>
+      </div></div>
+    </div>
+    <div class="fg"><label class="fl">Buffer after session</label><div class="chiprow">${bufChips}<button class="chip" onclick="askPrompt({title:'Buffer after session (min)',message:'Minutes before the next session starts.',inputType:'number',defaultValue:sess.bufferMinutes||0,confirmText:'Set',onConfirm:(v)=>{if(v!=='')setBuffer('${sess.id}',Number(v)||0)}})">Custom</button></div></div>
+    ${renderParallelBox(sess)}
+    <div class="fg"><label class="fl">Part of <span style="font-weight:400;color:var(--tx3);text-transform:none;letter-spacing:0">(tap to toggle — pick more than one if this block serves multiple events)</span></label><div class="chiprow"><button class="chip ${!sessTags(sess).length?'on':''}" onclick="clearSessTags('${sess.id}')" title="Shared — appears in every event's schedule">Shared</button>${EVENT_TAGS.map(t=>`<button class="chip ${sessTags(sess).includes(t.k)?'on':''}" onclick="toggleSessTag('${sess.id}','${t.k}')">${t.l}</button>`).join('')}</div></div>`,
+      events:renderEditEvents(sess,t,true)
+    });
+  }
+  const eventsBody=renderEditEvents(sess,t,false);
   return`
     ${sessSummary}
     ${noteField(sess)}
@@ -4451,7 +4472,13 @@ function renderEditComp(sess,t,timed,intro,buf,cat,sessUsed){
     ${typeof renderVolSessPanel==='function'?renderVolSessPanel(sess):''}
     <div class="fdiv"></div>
     <div class="fsec">Events</div>
-    ${sess.events.length>1?renderCombinePanel(sess,t):''}
+    ${eventsBody}`;
+}
+// The Events list, shared by the standard editor and the on-air editor. On the
+// broadcast clock the per-event broadcast controls (seconds per diver, breaks)
+// move to the Rounds & breaks section, so they are left out here.
+function renderEditEvents(sess,t,onAir){
+  return`${sess.events.length>1?renderCombinePanel(sess,t):''}
     ${sess.events.length?`<div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px">${sess.events.map(ev=>{
       const dur=calcEvDur(ev);
       const tev=(t.events||[]).find(e=>e.id===ev.id)||{};
@@ -4481,7 +4508,7 @@ function renderEditComp(sess,t,timed,intro,buf,cat,sessUsed){
           <div style="flex:1;text-align:right"><div style="font-size:9px;font-weight:700;color:var(--tx3);text-transform:uppercase;margin-bottom:3px">Runs</div><div style="font-size:12px;font-weight:600;color:var(--navy);font-variant-numeric:tabular-nums">${tev.eventStartMinutes!==undefined?`${f12(tev.eventStartMinutes)}–${f12(tev.eventEndMinutes)}`:'—'}</div></div>
         </div>
         ${splitHint}
-        ${typeof renderBcastEvPanel==='function'?renderBcastEvPanel(sess,ev):''}
+        ${!onAir&&typeof renderBcastEvPanel==='function'?renderBcastEvPanel(sess,ev):''}
         ${typeof renderJudgesEvPanel==='function'?renderJudgesEvPanel(sess,ev):''}
       </div>`;
     }).join('')}</div>`:`<p style="font-size:12px;color:var(--tx3);margin-bottom:12px">No events yet.</p>`}

@@ -405,6 +405,8 @@ function renderBcastInvBox(sess, rows) {
     </div>` : `<span class="bc-hint">No break in this block is marked commercial yet. Mark them on the breaks below and under each event.</span>`}
     ${t ? t.flags.map(f => `<span class="bc-hint warn">${esc(f)}</span>`).join('') : ''}
     ${offStd.map(x => `<span class="bc-hint warn">${esc(evName(x.e))}: commercial breaks are after ${x.off.cur.length ? 'rounds ' + bcRoundList(x.off.cur) : 'no rounds'}; the standard is after rounds ${bcRoundList(x.off.std)}. <button type="button" class="bc-dp ghost" onclick="setBcastStdBreaks('${sess.id}','${x.e.id}')">Use the standard rounds</button></span>`).join('')}
+    <details class="bc-inv-meet" ${UI.oaOpen && UI.oaOpen.invMeet ? 'open' : ''} ontoggle="if(typeof oaToggle==='function')oaToggle('invMeet',this.open)">
+    <summary>Meet-wide settings <span>${inv.sharePct}% USA Diving \u00b7 ${inv.unitSec}s units \u00b7 standard rounds men ${esc(inv.menRounds.join(', '))}, women ${esc(inv.womenRounds.join(', '))}</span></summary>
     <div class="bc-inv-set">
       <span>USA Diving share</span><input class="ep-inp bc-dur-i" type="number" min="0" max="100" step="1" value="${inv.sharePct}" aria-label="USA Diving share percent" onchange="setBcastInv('sharePct',this.value)"/><span>%</span>
       <span class="bc-br-inv-sep"></span><span>Units</span>
@@ -414,6 +416,7 @@ function renderBcastInvBox(sess, rows) {
       <button type="button" class="bc-dp ghost" onclick="setBcastInv('on',false)">Stop tracking for this meet</button>
     </div>
     <span class="bc-hint">The share is counted in whole units and rounded to the nearest one. These settings apply to every broadcast in this meet.</span>
+    </details>
   </div>`;
 }
 // The reset break after introductions is the same kind of thing, so it takes
@@ -1234,7 +1237,16 @@ function renderBcastSessPanel(sess) {
       switches that off, because the run-of-show does the introductions itself.</p>` : ''}
     </div>`;
   }
-
+  const P = bcastSessParts(sess);
+  return `<div class="bc-panel">${P.head}${P.sum}${P.inv}${P.intro}${P.twoFinals}${P.awards}${P.copyFor}${P.actions}</div>`;
+}
+// The ON-state panel, cut into the pieces the session editor lays out on its
+// own (sb-onair.js). Each piece is the exact markup the single long panel used
+// to carry; only where it sits on screen changed.
+function bcastSessParts(sess) {
+  const c = bcastCfg(sess);
+  const evs = (sess.events || []).filter(e => isBcastEv(sess, e));
+  const multi = evs.length > 1;
   const t = calcSessTiming(sess);
   const rows = t.bcastRows || [];
   const totalSec = rows.length ? rows[rows.length - 1].endSec - rows[0].startSec : 0;
@@ -1247,19 +1259,20 @@ function renderBcastSessPanel(sess) {
   const heldOnly = held && !bcastAwardsSourceFor(sess);
   const num = (lbl, field, val, step, hint) => `<div class="bc-f"><label>${lbl}</label><input class="ep-inp" type="number" min="0" step="${step || 1}" value="${val}" onchange="setBcast('${sess.id}','${field}',this.value)"/>${hint ? `<span class="bc-hint">${hint}</span>` : ''}</div>`;
 
-  return `<div class="bc-panel">
+  const P = { rows, totalSec, delta, evs, multi, c };
+  P.head = `
     <div class="bc-hd"><span class="bc-dot on"></span><span class="bc-title">Broadcast timing</span>
       <span class="bc-live">ON AIR CLOCK</span>
       <button class="chip" onclick="setBcast('${sess.id}','on',false)">Turn off</button></div>
-    <p class="bc-help">This session runs on the broadcast clock. Times below are what the streaming partner and the PA will work from, and the rest of the day is scheduled around them.</p>
-
+    <p class="bc-help">This session runs on the broadcast clock. Times below are what the streaming partner and the PA will work from, and the rest of the day is scheduled around them.</p>`;
+  P.sum = `
     <div class="bc-sum">
       <div><span class="bc-sum-l">Show window</span><span class="bc-sum-v">${bclockShort(rows[0].startSec)} – ${bclockShort(rows[rows.length - 1].endSec)}</span></div>
       <div><span class="bc-sum-l">Total runtime</span><span class="bc-sum-v">${bsec(totalSec)}</span></div>
       <div><span class="bc-sum-l">vs. standard clock</span><span class="bc-sum-v ${delta > 0 ? 'up' : ''}">${delta > 0 ? '+' : ''}${delta} min</span></div>
-    </div>
-    ${renderBcastInvBox(sess, rows)}
-
+    </div>`;
+  P.inv = renderBcastInvBox(sess, rows);
+  P.intro = `
     <div class="bc-grid">
       ${num(c.introsOn === false ? 'Boards close → round one (min)' : 'Boards close → intros (min)',
         'boardsCloseMin', c.boardsCloseMin, 1, 'Deck clears, judges seat')}
@@ -1306,7 +1319,7 @@ function renderBcastSessPanel(sess) {
     return `<div class="bc-f wide"><label>Finals dive order for the introductions <span class="bc-opt">the names read out loud</span></label>
       <div class="chiprow">
         <button type="button" class="chip" onclick="openAnnouncer('${sess.id}')">${st.filled ? 'Dive order…' : 'Load the dive order…'}</button>
-        <button type="button" class="chip" onclick="UI.annSessId='${sess.id}';UI.annTab='flow';UI.modal='announcer';render()">Show elements…</button>
+        <button type="button" class="chip" onclick="UI.annSessId='${sess.id}';UI.annTab='flow';UI.modal='announcer';render()">${(() => { const fs = typeof bcastFlowAddedSec === 'function' ? bcastFlowAddedSec(sess) : 0; return fs ? `Show elements (+${bmmss(fs)})` : 'Show elements…'; })()}</button>
       </div>
       <span class="bc-hint">${st.filled
         ? `Loaded for <strong>${st.filled} of ${st.total}</strong> event${st.total === 1 ? '' : 's'} — ${st.athletes} ${st.athletes === 1 ? 'name' : 'names'} print under Athlete presentation, in reading order, with each athlete's club.`
@@ -1351,9 +1364,8 @@ function renderBcastSessPanel(sess) {
           <button type="button" class="bc-dp ghost" onclick="setBcast('${sess.id}','resetSplitAfter',0)">Halfway</button></div>` : ''}
       </div>`;
   })()}
-      ${bcastResetSec(c) === 0 ? `<span class="bc-hint">Set to None — no break will appear on the run-of-show.</span>` : ''}</div>
-
-    ${multi ? (() => {
+      ${bcastResetSec(c) === 0 ? `<span class="bc-hint">Set to None — no break will appear on the run-of-show.</span>` : ''}</div>`;
+  P.twoFinals = multi ? (() => {
     const ord = bcastDiveOrder(evs);
     const lead = ord[0], follow = ord[1];
     const leadN = entryValue(lead), followN = entryValue(follow);
@@ -1367,9 +1379,8 @@ function renderBcastSessPanel(sess) {
         ? `<span class="bc-hint">Round 1 of <strong>${esc(evName(lead))}</strong>${tied ? '' : ` (the bigger field, ${leadN})`}, then round 1 of <strong>${esc(evName(follow))}</strong>${tied ? '' : ` (${followN})`}, then round 2 of each, and so on.${bcastDives(lead) !== bcastDives(follow) ? ` ${esc(evName(bcastDives(lead) > bcastDives(follow) ? lead : follow))} has the extra round and finishes on its own.` : ''}</span>
           <span class="bc-hint">Timed as one event: one break after each round, once both have dived it, set under <strong>${esc(evName(bcastBreakOwner(sess)))}</strong>. One flash interview window for both.</span>`
         : `<span class="bc-hint warn">This runs <strong>${esc(evName(evs[0]))}</strong> start to finish and only then starts <strong>${esc(evName(evs[1]))}</strong>. Combined finals normally alternate — round 1 of the bigger field, round 1 of the other, then round 2 of each. Choose <strong>Alternate rounds</strong> for that.</span>`}</div>`;
-  })() : ''}
-
-    ${!bcastHasFinal(sess) ? '' : `
+  })() : '';
+  P.awards = !bcastHasFinal(sess) ? '' : `
     <div class="bc-f wide"><label>Awards</label>
       <div class="chiprow">
         <button class="chip ${c.awardsMode === 'none' ? 'on' : ''}" onclick="setBcast('${sess.id}','awardsMode','none')"
@@ -1434,21 +1445,21 @@ function renderBcastSessPanel(sess) {
       </div>`;
   })()}</div>`}
     `}
-    `}
-
+    `;
+  P.copyFor = `
     <div class="bc-pos">
       <span class="bc-pos-l">Who this run-of-show is for</span>
       <div class="chiprow">${bcastCopyChips()}</div>
       <span class="bc-hint">${bcastCopyNote()}</span>
-    </div>
-
+    </div>`;
+  P.actions = `
     <div class="bc-actions">
       <button class="btn btn-sm" onclick="UI.modal='pa-cues';render()">Edit PA announcements</button>
       <button class="btn btn-sm" onclick="UI.modal='bcast-preview';UI.bcastSessId='${sess.id}';render()">Preview run-of-show</button>
       <button class="btn btn-sm btn-p" onclick="UI.bcastSessId='${sess.id}';printBroadcast()" title="Print or save this block's run-of-show as it is set above">Print / PDF</button>
       ${bcastAllFinals().length > 1 ? `<button class="btn btn-sm" onclick="openBcastCopy('${sess.id}',null)">Copy setup to other finals…</button>` : ''}
-    </div>
-  </div>`;
+    </div>`;
+  return P;
 }
 
 // ── EDITOR: PER-EVENT BROADCAST CONTROLS ──────────────────────────────
@@ -1495,7 +1506,6 @@ function renderBcastEvPanel(sess, ev) {
     ${follows ? `<span class="bc-hint">Breaks for this combined final are set under <strong>${esc(evName(owner))}</strong>. There is one break after each round, once both events have dived it.</span>` : `<div class="bc-br-hd">
       <span class="bc-ev-l" style="margin:0">Breaks — name each one so the producer and PA read the same sheet</span>
       <span class="bc-br-tot">${betweenCt} break${betweenCt === 1 ? '' : 's'} between rounds · <strong>${bmmss(betweenSec)}</strong></span>
-      ${bcastAllFinals().length > 1 ? `<button class="bc-dp ghost" onclick="openBcastCopy('${sess.id}','${ev.id}')">Copy this setup to other finals…</button>` : ''}
     </div>
     ${owner ? `<span class="bc-hint">Combined final: each break runs once, after both events have dived the round.</span>` : ''}
     <div class="bc-br-all"><span>Set every round:</span>${allRow}</div>
