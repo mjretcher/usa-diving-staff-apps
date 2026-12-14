@@ -1,7 +1,7 @@
 {
-  "generated": "2026-12-13T18:47:50Z",
-  "declared_tables": 68,
-  "live_tables": 118,
+  "generated": "2026-12-14T16:44:32Z",
+  "declared_tables": 69,
+  "live_tables": 121,
   "type_mismatches": [],
   "columns_missing_in_db": [],
   "tables_missing_in_db": [],
