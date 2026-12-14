@@ -458,6 +458,7 @@ function stripHtml(S, levels, typed, hasBase){
       <span class="bsr-grow"></span>
       <button class="bsr-btn${LIVE && !LIVE.closed ? ' on' : ''}" id="bsrLive" title="Opens this report in its own window for the big screen. It redraws by itself as you change the map, on any tab.">Live screen</button>
       <button class="bsr-btn" id="bsrFile" title="One file with this page only, to send or post. It opens in any browser and holds nothing else.">Save as a file</button>
+      ${S.page === 'areas' ? `<button class="bsr-btn" data-bsr-img="png" title="The map on this page as a picture, with its title and a key of the areas.">Map as PNG</button><button class="bsr-btn" data-bsr-img="jpeg" title="The map on this page as a JPEG picture, with its title and a key of the areas.">Map as JPEG</button>` : ''}
       <button class="bsr-btn" id="bsrCsv">Spreadsheet</button>
       <button class="bsr-btn prim" id="bsrPrint">Print or PDF</button>
     </div>${rows}
@@ -1091,6 +1092,7 @@ function wire(root){
   if (S.page === 'foreign' || S.page === 'hp') needStatus(() => { if (!B().onReports || B().onReports()){ root.innerHTML = html(); wire(root); } });
   if (S.page === 'choice') needChoice(() => { if (!B().onReports || B().onReports()){ root.innerHTML = html(); wire(root); } });
   const fl = root.querySelector('#bsrFile'); if (fl) fl.addEventListener('click', () => saveFile(root));
+  root.querySelectorAll('[data-bsr-img]').forEach(b => b.addEventListener('click', () => mapImage(root, b.dataset.bsrImg, b)));
   if (S.page === 'structure' || S.page === 'money') needActuals(S, () => { if (!B().onReports || B().onReports()){ root.innerHTML = html(); wire(root); } });
   const yr = root.querySelector('#bsrYear');
   if (yr) yr.addEventListener('change', () => { if (B().setYear) B().setYear(yr.value); });
@@ -1182,6 +1184,75 @@ function openLive(){
 
 /* One file holding this page and nothing else: no scripts, no data files, no
    link back to the site. What is on screen is what is in the file. */
+/* The map on the page as a PNG or JPEG: drawn from the SVG at 3000 px wide
+   on white, with the page title above and, for the whole-level map, a key of
+   every area (badge, colour, name) below. */
+function mapImage(root, type, btn){
+  const src = root.querySelector('svg.bsr-map') || root.querySelector('svg.bsr-mini.big');
+  if (!src) return;
+  const S = state(), whole = src.classList.contains('bsr-map');
+  const head = root.querySelector('.bsr-head h1'), sub = root.querySelector('.bsr-head p');
+  const title = head ? head.textContent.trim().replace(/\s+/g, ' ') : 'Map';
+  const subtitle = sub ? sub.textContent.trim().replace(/\s+/g, ' ') : '';
+  const areas = whole ? (() => { try { return build(S.level).areas; } catch(e){ return []; } })() : [];
+  const vb = (src.getAttribute('viewBox') || '0 0 975 610').split(/[\s,]+/).map(Number);
+  const W = 3000, pad = 90, mapW = W - 2 * pad, mapH = Math.round(mapW * vb[3] / vb[2]);
+  const clone = src.cloneNode(true);
+  clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  clone.setAttribute('width', mapW); clone.setAttribute('height', mapH);
+  clone.removeAttribute('class');
+  const st = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+  st.textContent = '.bsr-lab text{font:700 11px Inter,Arial,Helvetica,sans-serif;fill:#171f69}';
+  clone.insertBefore(st, clone.firstChild);
+  // the key: rows of badge + name, as many per row as fit
+  const c0 = document.createElement('canvas').getContext('2d');
+  c0.font = '500 40px Inter, Arial, Helvetica, sans-serif';
+  const items = areas.map(A => ({A, w: 70 + c0.measureText(A.name).width + 60}));
+  const rows = []; let row = [], rw = 0;
+  items.forEach(it => { if (row.length && rw + it.w > mapW){ rows.push(row); row = []; rw = 0; } row.push(it); rw += it.w; });
+  if (row.length) rows.push(row);
+  const top = pad + 70 + (subtitle ? 60 : 0) + 40, keyH = rows.length ? 40 + rows.length * 70 : 0;
+  const H = top + mapH + keyH + pad;
+  const light = hex => { const m = /^#?([\da-f]{6})$/i.exec(String(hex).trim()); if (!m) return false;
+    const v = parseInt(m[1], 16); return (0.299 * (v >> 16) + 0.587 * ((v >> 8) & 255) + 0.114 * (v & 255)) > 170; };
+  const img = new Image();
+  const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(clone)], {type: 'image/svg+xml'}));
+  if (btn) btn.disabled = true;
+  img.onload = () => {
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#171f69'; g.textBaseline = 'alphabetic';
+    g.font = '700 64px Inter, Arial, Helvetica, sans-serif'; g.fillText(title, pad, pad + 60);
+    if (subtitle){ g.fillStyle = '#475569'; g.font = '400 38px Inter, Arial, Helvetica, sans-serif'; g.fillText(subtitle, pad, pad + 125); }
+    g.font = '600 34px Inter, Arial, Helvetica, sans-serif'; g.fillStyle = '#475569'; g.textAlign = 'right';
+    g.fillText('USA Diving', W - pad, pad + 60); g.textAlign = 'left';
+    g.drawImage(img, pad, top, mapW, mapH);
+    let y = top + mapH + 40;
+    rows.forEach(r => { let x = pad;
+      r.forEach(({A, w}) => {
+        g.fillStyle = A.color; g.beginPath(); g.arc(x + 26, y + 26, 26, 0, Math.PI * 2); g.fill();
+        g.fillStyle = light(A.color) ? '#171f69' : '#fff'; g.font = '700 26px Inter, Arial, Helvetica, sans-serif'; g.textAlign = 'center';
+        g.fillText(A.badge, x + 26, y + 36); g.textAlign = 'left';
+        g.fillStyle = '#1e293b'; g.font = '500 40px Inter, Arial, Helvetica, sans-serif'; g.fillText(A.name, x + 70, y + 40);
+        x += w; });
+      y += 70; });
+    URL.revokeObjectURL(url);
+    const mime = type === 'jpeg' ? 'image/jpeg' : 'image/png';
+    cv.toBlob(blob => {
+      if (btn) btn.disabled = false;
+      if (!blob) return;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = (title + (subtitle ? ' - ' + subtitle : '')).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) + (type === 'jpeg' ? '.jpg' : '.png');
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    }, mime, 0.92);
+  };
+  img.onerror = () => { if (btn) btn.disabled = false; URL.revokeObjectURL(url); console.error('map image failed'); };
+  img.src = url;
+}
+
 function saveFile(root){
   const pages = [...root.querySelectorAll('.bsr-page')].map(p => p.outerHTML).join('');
   if (!pages) return;
