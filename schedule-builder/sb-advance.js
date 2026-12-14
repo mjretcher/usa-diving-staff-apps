@@ -474,13 +474,10 @@ async function advImport(evId, fileList) {
     const p = advParseResults(lines);
     const mis = p.title ? advSheetFits(p.titleMeta, ev) : '';
     const st = !p.rows.length ? advStartFromLines(lines) : null;
-    if (st && !st.err) {
-      const m2 = advSheetFits(st.meta, ev);
-      const fin = st.meta && st.meta.round === 'Final' && !st.qual;
-      const finEv = fin ? (ev.round === 'Prelim' && advNextEvent(ev) && !advSheetFits(st.meta, advNextEvent(ev)) ? advNextEvent(ev) : advFinalsTarget(st.meta)) : null;
-      if (fin && finEv) UI.advMsg = { bad: false, lines: advFinalOrderMsg(f, finEv, advPutFinalOrder(f, st, finEv)) };
-      else if (m2 || fin) UI.advMsg = { bad: true, lines: [`${f.name}: start list not loaded.`, fin ? 'It is a finals start list, and no single final here fits it.' : m2] };
-      else { advPutStart(evId, f, st); UI.advMsg = { bad: false, lines: [`${f.name}: start list, ${st.rows.length} ${st.rows[0] && st.rows[0].pair ? 'teams' : 'divers'}. Watch list below.`] }; }
+    if (st && (st.multi || !st.err)) {
+      const log = [];
+      (st.multi || [st]).forEach(x => advRouteStart(f, x, log, ev));
+      UI.advMsg = { bad: log.some(l => /not loaded|fits no/.test(l)), lines: log };
     } else if (p.problems.length || mis || !p.rows.length) {
       UI.advMsg = { bad: true, lines: [`${f.name}: nothing was loaded.`].concat(p.problems.length ? p.problems : mis ? [mis] : ['No divers were read.']) };
     } else {
@@ -509,18 +506,9 @@ async function advImportMany(fileList) {
       const p = advParseResults(lines);
       if (!p.rows.length) {
         const st = advStartFromLines(lines);
-        if (st.err) { log.push(`${f.name}: not loaded. ${p.problems[0] && /Event :/.test(p.problems[0]) ? 'Not read as results or as a start list: ' + st.err : (p.problems[0] || st.err)}`); continue; }
-        if (st.meta && st.meta.round === 'Final' && !st.qual) {
-          const finEv = advFinalsTarget(st.meta);
-          if (!finEv) { log.push(`${f.name}: a finals start list that fits no single final here. Drop it on its prelim below.`); continue; }
-          advFinalOrderMsg(f, finEv, advPutFinalOrder(f, st, finEv)).forEach(l => log.push(l));
-          continue;
-        }
-        const ev = advStartTarget(st);
-        if (!ev) { log.push(`${f.name}: start list fits no single ${st.qual ? 'qualifier' : 'prelim'} here. Drop it on its event below.`); continue; }
-        advPutStart(ev.id, f, st);
-        log.push(`${f.name}: start list, ${st.rows.length} on ${evName(ev)}. Watch list below.`);
-        UI.advEv = ev.id; continue;
+        if (st.err && !st.meta) { log.push(`${f.name}: not loaded. ${p.problems[0] && /Event :/.test(p.problems[0]) ? 'Not read as results or as a start list: ' + st.err : (p.problems[0] || st.err)}`); continue; }
+        (st.multi || [st]).forEach(x => { const ev = advRouteStart(f, x, log); if (ev && ev.round !== 'Final') UI.advEv = ev.id; });
+        continue;
       }
       if (p.problems.length || !p.rows.length) { log.push(`${f.name}: not loaded. ${p.problems[0] || 'No divers were read.'}`); continue; }
       const want = /qualifier/i.test(p.meet) ? 'Qualifier' : 'Prelim';
@@ -555,12 +543,37 @@ function advStartFromLines(lines) {
     const prev = secs.find(x => (x.meta.dmEventId || '') + '|' + x.meta.title === id);
     if (prev) prev.boards = prev.boards.concat(s.boards); else secs.push(s);
   });
-  if (secs.length !== 1) return { err: secs.length ? `${secs.length} events on one sheet; drop one event per file.` : 'No divers were read.' };
-  const o = annSheetToOrder(secs[0]);
-  if (o.problems.length) return { err: o.problems[0] };
+  if (!secs.length) return { err: 'No divers were read.' };
   const text = lines.map(l => String(l.text || l || '')).join(' ');
+  const qual = /qualifier/i.test(text);
   const dd = advStartDDs(lines);
-  return { meta: secs[0].meta, qual: /qualifier/i.test(text), rows: o.rows.map(r => { const x = dd[advKey(r.name)]; return { no: r.no, name: r.name, club: r.club, pair: !!r.pair, dd: x ? x.dd : null, nDives: x ? x.n : 0, below10: x ? x.low : 0 }; }) };
+  const one = sec => {
+    const o = annSheetToOrder(sec);
+    if (o.problems.length) return { err: o.problems[0], meta: sec.meta };
+    return { meta: sec.meta, qual, rows: o.rows.map(r => { const x = r.pair ? null : dd[advKey(r.name)]; return { no: r.no, name: r.name, club: r.club, pair: !!r.pair, dd: x ? x.dd : null, nDives: x ? x.n : 0, below10: x ? x.low : 0 }; }) };
+  };
+  // A combined start order (two events in one session, e.g. synchro men's 3m
+  // and women's platform) prints one section per event: each goes to its own.
+  return secs.length === 1 ? one(secs[0]) : { multi: secs.map(one) };
+}
+// Put one start-list section on its event: a qualifier or prelim gets a watch
+// list, a final gets its dive order in the announcer script. Returns the
+// event it went to, or null; adds a line to log either way.
+function advRouteStart(f, st, log, prefer) {
+  const name = st.meta ? st.meta.title : '';
+  if (st.err) { log.push(`${f.name}${name ? ' (' + name + ')' : ''}: not loaded. ${st.err}`); return null; }
+  if (st.meta && st.meta.round === 'Final' && !st.qual) {
+    const nx = prefer && prefer.round === 'Prelim' ? advNextEvent(prefer) : null;
+    const finEv = nx && !advSheetFits(st.meta, nx) ? nx : advFinalsTarget(st.meta);
+    if (!finEv) { log.push(`${f.name} (${name}): a finals start list that fits no single final here. Drop it on its prelim below.`); return null; }
+    advFinalOrderMsg(f, finEv, advPutFinalOrder(f, st, finEv)).forEach(l => log.push(l));
+    return finEv;
+  }
+  const ev = prefer && prefer.round === (st.qual ? 'Qualifier' : 'Prelim') && !advSheetFits(st.meta, prefer) ? prefer : advStartTarget(st);
+  if (!ev) { log.push(`${f.name} (${name}): start list fits no single ${st.qual ? 'qualifier' : 'prelim'} here. Drop it on its event below.`); return null; }
+  advPutStart(ev.id, f, st);
+  log.push(`${f.name}: start list, ${st.rows.length} ${st.rows[0] && st.rows[0].pair ? 'teams' : 'divers'} on ${evName(ev)}. Watch list below.`);
+  return ev;
 }
 // The dive order prints each diver's list under their name: a row of dive
 // codes, then a row of DDs ("3.4 3.5 3.0 ..."). The DDs add up to the list DD.
