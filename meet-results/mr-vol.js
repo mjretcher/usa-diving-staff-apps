@@ -49,7 +49,7 @@ const sexOf = (g, ev) => {
 const levelOf = (ag) => { const m = /Group ([A-D])/i.exec(ag || ''); return m ? 'Group ' + m[1].toUpperCase() : 'Senior'; };
 
 async function load() {
-  const core = nq(`SELECT d.meet_id, p.meet_name, d.meet_year, p.competition_family, d.event_id, d.event_name, p.gender, p.age_group,
+  const core = nq(`SELECT d.meet_id, d.result_set_id, p.meet_name, d.meet_year, p.competition_family, d.event_id, d.event_name, p.gender, p.age_group,
       d.round_stage, p.is_synchronized, d.diver_id, d.diver_name, p.diver2_name, d.team_name, p.team2_name,
       d.dive_order, d.dive_number, d.height, d.dd, d.judges_scores, d.net_score, d.score, d.optional_voluntary
     FROM core.dive_sheets d
@@ -72,8 +72,9 @@ async function load() {
     const two = x.diver2_name ? `${x.diver_name} / ${x.diver2_name}` : x.diver_name;
     const team = x.team2_name && x.team2_name !== x.team_name ? `${x.team_name || ''} / ${x.team2_name}` : (x.team_name || '');
     out.push({
+      rs: String(x.result_set_id), lead: x.diver_name || '', onePerson: sync && !x.diver2_name && !/\//.test(x.diver_name || ''),
       meetId: String(x.meet_id), meet: (x.meet_name || '').replace(/ \(meet [^)]+\)$/, ''), year: num(x.meet_year), typ: typeOf(x.competition_family, x.meet_name),
-      event: (x.event_name || '').replace(/\s*\((Prelims?|Semi-?finals?|Finals?|Prelim \/ Quarterfinal)\)\s*$/i, ''), round: x.round_stage || '',
+      eventId: String(x.event_id), event: (x.event_name || '').replace(/\s*\((Prelims?|Semi-?finals?|Finals?|Prelim \/ Quarterfinal)\)\s*$/i, ''), round: x.round_stage || '',
       sync, sex: sexOf(x.gender, x.event_name), lvl: levelOf(x.age_group),
       diverId: x.diver_id ? String(x.diver_id) : '', diver: two || '', team,
       order: num(x.dive_order), dive: undouble(x.dive_number), height: undouble(x.height), dd: num(x.dd),
@@ -91,6 +92,12 @@ async function load() {
       how: x.optional_voluntary === 'V' ? 'V' : 'Rounds 1-2 at D.D. 2.0', hand: true
     });
   }
+  // Synchro pairs scraped with one diver: the partner from the published results or a staff confirmation.
+  if (window.MRPartners) await window.MRPartners.applyMany(out.filter(r => r.onePerson), (r, x) => {
+    r.diver = r.lead + ' / ' + x.partner_name;
+    if (x.partner_team && x.partner_team !== r.team) r.team = (r.team ? r.team + ' / ' : '') + x.partner_team;
+    r.onePerson = false;
+  });
   out.forEach(r => { r.band = bandOf(r.score); r.masters = /masters/i.test(r.meet + ' ' + r.event); });
   out.sort((p, q) => q.score - p.score || (q.year - p.year) || p.diver.localeCompare(q.diver));
   return out;
@@ -178,7 +185,7 @@ function render() {
 
     ${!rows.length ? '<div class="mr-empty">No voluntary dives match.</div>' : V.mode === 'dives' ? divesTable(rows) : diversTable(divers)}
 
-    <p class="mr-note">A dive counts as voluntary when the dive sheet marks it V. World Aquatics and hand-entered sheets have no V/O mark, so for synchro their round 1 and 2 dives at D.D. 2.0 count too; those rows say "Rounds 1-2 at D.D. 2.0". Scores are as published; 48.15 counts in the 48 band. Where DiveMeets lists a synchro pair under one diver's name, only that name is on file. Click a meet to open its results.</p>
+    <p class="mr-note">A dive counts as voluntary when the dive sheet marks it V. World Aquatics and hand-entered sheets have no V/O mark, so for synchro their round 1 and 2 dives at D.D. 2.0 count too; those rows say "Rounds 1-2 at D.D. 2.0". Scores are as published; 48.15 counts in the 48 band. Older synchro results name only the first diver; the partner is filled in from the published results or a staff confirmation (Add results tab), and a pair still showing one name is waiting for that. Click a meet to open its results.</p>
   </div>`;
 }
 

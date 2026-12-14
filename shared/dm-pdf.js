@@ -3,7 +3,7 @@
  *   DMPDF.read(file)  ->  Promise<{ kind, meet, year, events, problems }>
  *
  * Two printouts are understood:
- *   Event Results           one event, one round: place, diver (club), D.D., total
+ *   Event Results           one or more events (a combined session prints one section each): place, diver (club), D.D., total
  *   Event Detailed Results  one or more events: place, score, diver (club abbreviation), order,
  *                           then every dive: number, D.D., height, each judge, net, score
  * events: [{ title, round, rows: [{ place, exh, tie, name, names, club, dd, total, round, carry, order, dives }] }]
@@ -53,7 +53,8 @@
   // "Ana Smith (Club A) / Bo Lee (Club B)" -> people
   function people(s) {
     const parts = String(s).split(/\s+\/\s+|\s+-\s+(?=[A-Z][a-z])/);
-    return parts.map(p => { const m = p.match(/^(.*?)\s*\(([^)]*)\)\s*$/); return m ? { name: m[1].trim(), club: m[2].trim() } : { name: p.trim(), club: '' }; });
+    const tidy = (n) => n.trim().replace(/^([A-Z])\s+\.\s*/, '$1. ');
+    return parts.map(p => { const m = p.match(/^(.*?)\s*\(([^)]*)\)\s*$/); return m ? { name: tidy(m[1]), club: m[2].trim() } : { name: tidy(p), club: '' }; });
   }
 
   // ---- Event Detailed Results ----
@@ -90,7 +91,9 @@
       r.round = r.dives.length ? sum : null; r.dd = r2(r.dives.reduce((t, d) => t + d.dd, 0));
       r.carry = r.dives.length ? r2(r.total - sum) : null;
       if (!r.dives.length) problems.push(`${e.title} ${e.round}: no dives read for ${r.name}.`);
-      r.dives.forEach(d => { if (Math.abs(r2(d.net * d.dd) - d.score) > 0.011) problems.push(`${e.title} ${e.round}: ${r.name} dive ${d.n} (${d.dive}) score ${d.score} is not net ${d.net} x D.D. ${d.dd}.`); });
+      // Synchro: the printed net is the panel sum before the 0.6 factor, so the score is net x 0.6 x D.D.
+      const sync = /synchro/i.test(e.title);
+      r.dives.forEach(d => { if (Math.abs(r2(d.net * d.dd) - d.score) > 0.011 && !(sync && Math.abs(r2(d.net * d.dd * 0.6) - d.score) <= 0.011)) problems.push(`${e.title} ${e.round}: ${r.name} dive ${d.n} (${d.dive}) score ${d.score} is not net ${d.net} x D.D. ${d.dd}${sync ? ' (or x 0.6 for synchro)' : ''}.`); });
       const last = r.dives.slice().reverse().find(d => d.run > 0); // a withdrawn diver's remaining dives print 0.00
       if (last && Math.abs(last.run - r.total) > 0.011 && Math.abs(last.run - sum) > 0.011) problems.push(`${e.title} ${e.round}: ${r.name}'s dives end at ${last.run}, not the score ${r.total}.`);
     }
@@ -99,17 +102,31 @@
 
   // ---- Event Results (summary) ----
   const ROW = /^(T?\d{1,3}|-|–)\s+(\S.*?)\s+(\d{1,2}\.\d{1,2})\s+((?:\d{1,4}\.\d{1,2}\s+)*\d{1,4}\.\d{1,2})(?:\s+([A-Z]{1,3}))?$/;
+  // A combined session (two events in one session, e.g. synchro men's platform and women's 3m)
+  // prints one "Event :" section per event: each becomes its own event.
   function parseSummary(L) {
-    const problems = [], rows = []; let meet = '', title = '', inTable = false, cols = [];
+    const problems = [], events = []; let meet = '', ev = null, inTable = false;
+    const close = () => {
+      if (!ev) return;
+      const placed = ev.rows.filter(r => r.place != null);
+      placed.forEach((r, i) => { if (i && r.place !== placed[i - 1].place && r.place !== i + 1) problems.push(`${ev.title}: place ${r.place} follows place ${placed[i - 1].place}. A diver line was missed.`); });
+      if (ev.rows.length) events.push(ev); else problems.push(`${ev.title}: no divers were read.`);
+    };
     for (const t of L) {
       if (!meet && /^\d{4}\s.+/.test(t) && !/Event\s*:/i.test(t)) meet = meetOf(t);
       const em = t.match(/\bEvent\s*:\s*(.+)$/i);
-      if (em) { if (title && rows.length) { problems.push('This printout holds more than one event. Print each event on its own.'); break; } title = em[1].trim(); continue; }
-      if (/^Place\s+Diver/i.test(t)) { inTable = true; cols = t.split(/\s+/).slice(2); continue; }
-      if (!inTable || /^(www\.|Page\b|Meet Sponsored|USA DIVING$)/i.test(t)) continue;
+      if (em) {
+        const title = em[1].trim(), rm = title.match(/\(([^)]+)\)\s*$/);
+        const t0 = title.replace(/\s*\([^)]*\)\s*$/, '').trim(), r0 = rm ? ROUND(rm[1]) : 'Final';
+        // A page break repeats the event's heading: carry on with the same event.
+        if (ev && ev.title === t0 && ev.round === r0) { inTable = false; continue; }
+        close(); ev = { title: t0, round: r0, rows: [] }; inTable = false; continue;
+      }
+      if (/^Place\s+Diver/i.test(t)) { inTable = true; continue; }
+      if (!ev || !inTable || /^(www\.|Page\b|Meet Sponsored|USA DIVING$)/i.test(t)) continue;
       const m = t.match(ROW);
       if (!m) { const um = t.match(/^(?:T?\d{1,3}|-|–)?\s*([A-Za-z].*?)\s+(DQ|SCR|WD|DNS|DNF|Scratch(?:ed)?|Withdr\w*)\b/i);
-        if (um) { const ps = people(um[1]); rows.push({ place: null, mark: um[2].toUpperCase(), exh: false, name: ps.map(p => p.name).join(' / '), names: ps.map(p => p.name), club: ps.map(p => p.club).filter(Boolean).join(' / '), dd: null, total: null, round: null }); }
+        if (um) { const ps = people(um[1]); ev.rows.push({ place: null, mark: um[2].toUpperCase(), exh: false, name: ps.map(p => p.name).join(' / '), names: ps.map(p => p.name), people: ps, club: ps.map(p => p.club).filter(Boolean).join(' / '), dd: null, total: null, round: null }); }
         else if (/^(T?\d{1,3}|-)\s+[A-Za-z]/.test(t)) problems.push(`Could not read the line "${t}".`);
         continue; }
       const ps = people(m[2]); const nums = m[4].trim().split(/\s+/).map(Number);
@@ -118,20 +135,20 @@
       // The round's own score is the last running total minus the one before it.
       const run = nums.slice(0, -1);
       const round = !run.length ? total : run.length === 1 ? run[0] : r2(run[run.length - 1] - run[run.length - 2]);
-      rows.push({ place: /^T?\d/.test(m[1]) ? +String(m[1]).replace(/^T/, '') : null, tie: /^T/.test(m[1]), exh: m[1] === '-' || m[1] === '–' || m[5] === 'E',
-        name: ps.map(p => p.name).join(' / '), names: ps.map(p => p.name), club: [...new Set(ps.map(p => p.club).filter(Boolean))].join(' / '), dd: +m[3], total, round, carry: r2(total - round), nums });
+      ev.rows.push({ place: /^T?\d/.test(m[1]) ? +String(m[1]).replace(/^T/, '') : null, tie: /^T/.test(m[1]), exh: m[1] === '-' || m[1] === '–' || m[5] === 'E',
+        name: ps.map(p => p.name).join(' / '), names: ps.map(p => p.name), people: ps, club: [...new Set(ps.map(p => p.club).filter(Boolean))].join(' / '), dd: +m[3], total, round, carry: r2(total - round), nums });
     }
-    if (!title) problems.push('No "Event :" line was found.');
-    const rm = title.match(/\(([^)]+)\)\s*$/);
-    const ev = { title: title.replace(/\s*\([^)]*\)\s*$/, '').trim(), round: rm ? ROUND(rm[1]) : 'Final', rows };
-    const placed = rows.filter(r => r.place != null);
-    placed.forEach((r, i) => { if (i && r.place !== placed[i - 1].place && r.place !== i + 1) problems.push(`${ev.title}: place ${r.place} follows place ${placed[i - 1].place}. A diver line was missed.`); });
-    return { kind: 'summary', meet, events: rows.length ? [ev] : [], problems };
+    close();
+    if (!events.length && !problems.length) problems.push('No "Event :" line was found.');
+    return { kind: 'summary', meet, events, problems };
   }
 
   async function read(file) {
     const L = await lines(await file.arrayBuffer());
     const head = L.slice(0, 12).join(' ');
+    if (/Start List|Diver Order/i.test(head) && !/Event Results|Detailed Results/i.test(head))
+      return { kind: 'start', meet: meetOf(L.find(t => /^\d{4}\s/.test(t)) || ''), year: 0, events: [], file: file.name,
+        problems: ['This is a start list (dive order), not results. Start lists go in Schedule Builder > Advancement; drop the results here once they are posted.'] };
     const res = /Detailed Results/i.test(head) || L.some(t => /^Dive\s+DD\s+Level/i.test(t)) ? parseDetailed(L) : parseSummary(L);
     // A qualifier meet prints its only round as "Final".
     if (/qualifier/i.test(res.meet)) res.events.forEach(e => { e.round = 'Final'; });
