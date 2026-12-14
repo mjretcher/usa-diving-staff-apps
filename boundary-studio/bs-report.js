@@ -39,9 +39,22 @@ function state(){
    whatever the switches say. Writes still go to the saved state. */
 const SUMMARY = {counts: ['comp', 'coaches', 'clubs', 'members'], share: true, age: true, gender: true, boards: true,
                  maps: true, clubNames: false, even: false, routes: true, athletes: true};
+/* What the Summary cards include, item by item (Mike, 2026-12-14: tick each
+   count, each "% of all", each age row and each event-entry group and board
+   on or off). Kept as S.inc; anything not saved yet is included as before. */
+const SUMINC = {counts: ['comp', 'coaches', 'clubs', 'members'], pct: ['comp', 'coaches', 'members', 'ath', 'intro', 'ccoach', 'off'],
+                ages: ['D', 'C', 'B', 'A', '19+'], ageG: true, groups: ['D', 'C', 'B', 'A'], boards: ['1', '3', 'P'], entG: true, maps: true};
+function sumInc(S){
+  const o = Object.assign({}, SUMINC, (S.inc && typeof S.inc === 'object') ? S.inc : {});
+  ['counts', 'pct', 'ages', 'groups', 'boards'].forEach(k => { if (!Array.isArray(o[k])) o[k] = SUMINC[k].slice(); });
+  return o;
+}
 function view(S){
   if (S.layout !== 'summary') return S;
-  return new Proxy(S, {get: (t, k) => Object.prototype.hasOwnProperty.call(SUMMARY, k) ? SUMMARY[k] : t[k]});
+  const I = sumInc(S);
+  const over = {sumInc: I, counts: I.counts, maps: I.maps, age: I.ages.length > 0, boards: I.groups.length > 0 && I.boards.length > 0};
+  return new Proxy(S, {get: (t, k) => Object.prototype.hasOwnProperty.call(over, k) ? over[k]
+    : Object.prototype.hasOwnProperty.call(SUMMARY, k) ? SUMMARY[k] : t[k]});
 }
 function save(){ try { localStorage.setItem(KEY, JSON.stringify(ST)); } catch(e){} }
 
@@ -255,15 +268,17 @@ function stack(parts, max){
 function ageBlock(D, A, S){
   if (D.cath){
     const v = D.cath[A.gi], max = Math.max(1, ...D.areas.map(X => Math.max(...[0,1,2,3,4].map(j => D.cath[X.gi][j*3] + D.cath[X.gi][j*3+1] + D.cath[X.gi][j*3+2]))));
+    const gen = S.sumInc ? S.sumInc.ageG : S.gender;
     const rows = AGE.map((g, j) => {
+      if (S.sumInc && !S.sumInc.ages.includes(g.k)) return '';
       const b = v[j*3], gl = v[j*3+1], u = v[j*3+2], t = b + gl + u;
-      return `<div class="bsr-r"><span>${g.label}</span>${S.gender ? stack([[b, GCOL.b], [gl, GCOL.g], [u, GCOL.u]], max) : bar(t, max, A.color)}
-        <b>${S.gender ? `${fmt(b)} / ${fmt(gl)}${u ? ` <em>+${fmt(u)}</em>` : ''}` : fmt(t)}</b></div>`;
+      return `<div class="bsr-r"><span>${g.label}</span>${gen ? stack([[b, GCOL.b], [gl, GCOL.g], [u, GCOL.u]], max) : bar(t, max, A.color)}
+        <b>${gen ? `${fmt(b)} / ${fmt(gl)}${u ? ` <em>+${fmt(u)}</em>` : ''}` : fmt(t)}</b></div>`;
     }).join('');
-    return `<div class="bsr-blk"><h4>Competition Athletes by age${S.gender ? ' <small>boys / girls</small>' : ''}</h4>${rows}</div>`;
+    return `<div class="bsr-blk"><h4>Competition Athletes by age${gen ? ' <small>boys / girls</small>' : ''}</h4>${rows}</div>`;
   }
   const max = Math.max(1, ...D.areas.map(X => Math.max(...X.ages)));
-  return `<div class="bsr-blk"><h4>Athletes by age</h4>${AGE.map((g, j) =>
+  return `<div class="bsr-blk"><h4>Athletes by age</h4>${AGE.map((g, j) => (S.sumInc && !S.sumInc.ages.includes(g.k)) ? '' :
     `<div class="bsr-r"><span>${g.label}</span>${bar(A.ages[j], max, A.color)}<b>${fmt(A.ages[j])}</b></div>`).join('')}</div>`;
 }
 function genderBlock(D, A){
@@ -291,6 +306,13 @@ function boardBlock(D, A, S){
   const head = `<h4>Event entries by board <small>${esc(String(B().yearLabel()).slice(0, 4))} first meet</small></h4>`;
   if (!D.cells) return `<div class="bsr-blk">${head}<p class="bsr-na">No entries on file for this season.</p></div>`;
   const c = D.cells[A.gi] || {}, rows = boardRows(S);
+  if (S.sumInc){                 // Summary: only the ticked groups (rows) and boards (columns)
+    const I = S.sumInc, bs = BOARDS.filter(b => I.boards.includes(b.k)), gs = ['D', 'C', 'B', 'A'].filter(a => I.groups.includes(a));
+    const cell = (a, b) => I.entG ? `${fmt(cellSum(c, a, 'B', b))} / ${fmt(cellSum(c, a, 'G', b))}` : fmt(cellSum(c, a, null, b));
+    return `<div class="bsr-blk">${I.entG ? head.replace('</h4>', ' <small>boys / girls</small></h4>') : head}<table class="bsr-t"><thead><tr><th></th>${bs.map(bth).join('')}</tr></thead><tbody>
+      ${gs.map(a => `<tr><td>Group ${a}</td>${bs.map(b => `<td>${cell(a, b.k)}</td>`).join('')}</tr>`).join('')}
+      </tbody></table></div>`;
+  }
   if (rows.length === 1){
     const max = Math.max(1, ...D.areas.map(X => Math.max(...BOARDS.map(b => cellSum(D.cells[X.gi] || {}, null, null, b.k)))));
     return `<div class="bsr-blk">${head}${BOARDS.map(b => { const n = cellSum(c, null, null, b.k);
@@ -316,7 +338,7 @@ function shownCounts(D, S){ return COUNTS.filter(C => S.counts.includes(C.k) && 
 function cardHtml(D, A, S, maxOf){
   const stats = shownCounts(D, S).map(C => {
     const v = D.value(A, C.k), tot = D.total(C.k);
-    const pct = (S.share && C.k !== 'clubs' && tot > 0) ? `<em>${(100 * v / tot).toFixed(1)}% of all</em>` : '';
+    const pct = (S.share && C.k !== 'clubs' && tot > 0 && (!S.sumInc || S.sumInc.pct.includes(C.k))) ? `<em>${(100 * v / tot).toFixed(1)}% of all</em>` : '';
     const d = Math.round(v - sum(D.areas.map(X => D.value(X, C.k))) / Math.max(1, D.n));
     const even = S.even ? `<em>${d === 0 ? 'Even' : fmt(Math.abs(d)) + (d > 0 ? ' over' : ' under') + ' an equal share'}</em>` : '';
     const w = (S.change && D.base) ? D.was(A, C.k) : null;
@@ -414,6 +436,20 @@ const seg = (attr, opts, cur) => `<div class="bsr-seg">${opts.map(([v, l]) => `<
 /* The same control with more than one choice on at a time. */
 const segMany = (attr, opts, on) => `<div class="bsr-seg many">${opts.map(([v, l]) => `<button ${attr}="${v}" class="${on.map(String).includes(String(v)) ? 'on' : ''}" aria-pressed="${on.map(String).includes(String(v))}">${esc(l)}</button>`).join('')}</div>`;
 
+/* Summary: a tick box for every item on the cards. */
+function incHtml(S, typed){
+  const I = sumInc(S);
+  const box = (key, on, label, dis) => `<label class="bsr-cb${dis ? ' dis' : ''}"><input type="checkbox" data-bsr-inc="${key}"${on ? ' checked' : ''}${dis ? ' disabled' : ''}>${esc(label)}</label>`;
+  const counts = COUNTS.filter(C => !(C.only && !typed));
+  return `<div class="bsr-row bsr-inc"><span class="bsr-lbl">Counts</span>${counts.map(C => box('counts:' + C.k, I.counts.includes(C.k), (!typed && C.other) ? C.other : C.label)).join('')}</div>
+    <div class="bsr-row bsr-inc"><span class="bsr-lbl">% of all</span>${counts.filter(C => C.k !== 'clubs').map(C => box('pct:' + C.k, I.pct.includes(C.k), (!typed && C.other) ? C.other : C.label, !I.counts.includes(C.k))).join('')}</div>
+    <div class="bsr-row bsr-inc"><span class="bsr-lbl">Athletes by age</span>${AGE.map(g => box('ages:' + g.k, I.ages.includes(g.k), g.label)).join('')}${box('ageG', I.ageG, 'Boys / girls')}</div>
+    <div class="bsr-row bsr-inc"><span class="bsr-lbl">Event entries</span>${['D', 'C', 'B', 'A'].map(a => box('groups:' + a, I.groups.includes(a), 'Group ' + a)).join('')}
+      <span class="bsr-lbl gap">Boards</span>${BOARDS.map(b => box('boards:' + b.k, I.boards.includes(b.k), b.label)).join('')}${box('entG', I.entG, 'Boys / girls')}
+      <span class="bsr-lbl gap">Card</span>${box('maps', I.maps, 'Area map')}
+      <button class="bsr-btn" data-bsr-incall="1">Include all</button></div>`;
+}
+
 /* The switches. The first row is the same on every page; the rest follow the page. */
 function stripHtml(S, levels, typed, hasBase){
   const api = B();
@@ -444,8 +480,8 @@ function stripHtml(S, levels, typed, hasBase){
     <div class="bsr-row"><span class="bsr-lbl">Also show</span>${flag('eachMeet', 'Each meet')}${flag('share', 'Share of total')}
       <span class="bsr-lbl gap">Compare with</span>${flag('cmp26', '2026 season')}${flag('cmp25', '2025 season')}</div>`;
   if (S.layout === 'summary' && (S.page === 'areas' || S.page === 'structure') && !S.area) rows = `
-    <div class="bsr-row">${S.page === 'areas' && window._bsRenumber ? `<button class="bsr-btn" onclick="window._bsRenumber(${S.level})">Renumber ${esc(api.tierName(S.level).toLowerCase())}…</button>` : ''}${S.page === 'areas' && S.level >= 1 && window._bsZoneBoard ? `<button class="bsr-btn" onclick="window._bsZoneBoard(${S.level})">Group ${esc(api.tierName(S.level - 1).toLowerCase())} into ${esc(api.tierName(S.level).toLowerCase())}…</button>` : ''}<span class="bsr-hint">Summary shows every ${S.page === 'structure' ? 'region and zone' : one(api.tierName(S.level))} with Competition Athletes, coaches, clubs and all members (share of the total), athletes by age as boys / girls, and event entries by board and age group. Pick Grid or Table to choose what to show.</span>
-      ${hasBase && S.page === 'areas' ? `<span class="bsr-lbl gap">Also show</span>${flag('change', 'Change since the start')}` : ''}</div>`;
+    <div class="bsr-row">${S.page === 'areas' && window._bsRenumber ? `<button class="bsr-btn" onclick="window._bsRenumber(${S.level})">Renumber ${esc(api.tierName(S.level).toLowerCase())}…</button>` : ''}${S.page === 'areas' && S.level >= 1 && window._bsZoneBoard ? `<button class="bsr-btn" onclick="window._bsZoneBoard(${S.level})">Group ${esc(api.tierName(S.level - 1).toLowerCase())} into ${esc(api.tierName(S.level).toLowerCase())}…</button>` : ''}<span class="bsr-hint">Summary shows every ${S.page === 'structure' ? 'region and zone' : one(api.tierName(S.level))} with Competition Athletes, coaches, clubs and all members (share of the total), athletes by age as boys / girls, and event entries by board and age group. Untick anything below to leave it off every card.</span>
+      ${hasBase && S.page === 'areas' ? `<span class="bsr-lbl gap">Also show</span>${flag('change', 'Change since the start')}` : ''}</div>${incHtml(S, typed)}`;
   if (S.page === 'areas' && S.area) rows = `
     <div class="bsr-row"><button class="bsr-btn" id="bsrBack">&larr; All ${esc(api.tierName(S.level).toLowerCase())}</button>
       <button class="bsr-btn" id="bsrPacket">Print every ${esc(one(api.tierName(S.level)))}</button></div>`;
@@ -494,7 +530,7 @@ function areasHtml(S, levels, D, sectionOnly){
   const shown = shownCounts(D, S), maxOf = {};
   shown.forEach(C => { maxOf[C.k] = Math.max(1, ...D.areas.map(A => D.value(A, C.k))); });
   const totals = shown.map(C => `<div class="bsr-total"><b>${fmt(D.total(C.k))}</b><span>${esc(D.label(C.k))}</span></div>`).join('');
-  const genderKey = (S.gender && D.cath && (S.age || S.layout !== 'table'))
+  const genderKey = (S.gender && D.cath && (S.age || S.layout !== 'table') && (!S.sumInc || S.sumInc.ageG || S.sumInc.entG))
     ? `<span class="bsr-key"><i style="background:${GCOL.b}"></i>Boys<i style="background:${GCOL.g}"></i>Girls<i style="background:${GCOL.u}"></i>Not known</span>` : '';
   const notes = ['Members are counted in the county of their home ZIP code.',
                  'A club is counted in every area where it has members.',
@@ -1067,6 +1103,16 @@ function wire(root){
     again();
   }));
   root.querySelectorAll('[data-bsr-layout]').forEach(b => b.addEventListener('click', () => { S.layout = b.dataset.bsrLayout; again(); }));
+  root.querySelectorAll('[data-bsr-inc]').forEach(b => b.addEventListener('change', () => {
+    const I = sumInc(S), [k, v] = b.dataset.bsrInc.split(':');
+    if (v == null) I[k] = b.checked;
+    else { const order = k === 'counts' || k === 'pct' ? COUNTS.map(C => C.k) : k === 'ages' ? AGE.map(g => g.k) : k === 'boards' ? BOARDS.map(x => x.k) : ['D', 'C', 'B', 'A'];
+      const on = new Set(I[k]); if (b.checked) on.add(v); else on.delete(v);
+      I[k] = order.filter(x => on.has(x)); }
+    S.inc = I; again();
+  }));
+  root.querySelectorAll('[data-bsr-incall]').forEach(b => b.addEventListener('click', () => {
+    S.inc = Object.assign({}, SUMINC, {counts: COUNTS.map(C => C.k), pct: COUNTS.filter(C => C.k !== 'clubs').map(C => C.k)}); again(); }));
   root.querySelectorAll('[data-bsr-mapfill]').forEach(b => b.addEventListener('click', () => { S.mapFill = b.dataset.bsrMapfill; again(); }));
   root.querySelectorAll('[data-bsr-count]').forEach(b => b.addEventListener('click', () => {
     const k = b.dataset.bsrCount, i = S.counts.indexOf(k);
@@ -1283,6 +1329,7 @@ const CSS = `
 .bsr-seg.many{gap:3px}
 .bsr-hint{font-size:12px;color:var(--soft)}
 .bsr-sel{font:inherit;font-size:13px;padding:6px 8px;border:1px solid #cdd6e4;border-radius:6px;margin-right:10px;background:#fff;color:var(--ink)}
+.bsr-inc{gap:4px 6px}.bsr-cb{display:inline-flex;align-items:center;gap:5px;font-size:13px;font-weight:600;color:#334155;padding:3px 8px;border:1px solid #dbe2ec;border-radius:7px;background:#fff;cursor:pointer;white-space:nowrap}.bsr-cb input{margin:0;accent-color:#171f69}.bsr-cb.dis{opacity:.45;cursor:default}
 .bsr-chip{border:1px solid #cdd6e4;background:#fff;border-radius:999px;padding:5px 12px;font:inherit;font-size:13px;font-weight:600;color:#4b5568;cursor:pointer}
 .bsr-chip.on{background:var(--ink);border-color:var(--ink);color:#fff}
 .bsr-chip:disabled{opacity:.4;cursor:default}
