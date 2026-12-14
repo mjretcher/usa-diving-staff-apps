@@ -180,3 +180,7 @@ body.hp-app .mr-main { max-width: 1600px; }
 
 .mr-detbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 4px; padding: 8px 12px; border-radius: 10px; background: rgba(143,195,234,.18); color: var(--brand-blue); font-size: 13px; }
 .mr-detbar select { width: auto; height: 30px; padding: 2px 6px; font-size: 12.5px; }
+
+.mr-up { margin-bottom: 26px; padding-bottom: 18px; border-bottom: 1px solid var(--line, #E4E7EF); }
+.mr-drop { display: block; margin: 10px 0; padding: 26px; border: 2px dashed var(--brand-sky, #8FC3EA); border-radius: 14px; text-align: center; color: var(--brand-blue); background: rgba(143,195,234,.08); cursor: pointer; }
+.mr-drop.over, .mr-drop:hover { background: rgba(143,195,234,.22); border-color: var(--brand-pool, #009AC7); }

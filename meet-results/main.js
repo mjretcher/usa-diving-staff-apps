@@ -694,9 +694,107 @@ async function downloadXlsx(only) {
 }
 
 /* ================= Enter results by hand ================= */
+/* ================= Upload DiveMeets PDFs ================= */
+// Event Results (place, club, D.D., total) and Event Detailed Results (every dive and judge) both load here.
+// A new upload for the same meet, event and round replaces the earlier rows; they are kept, marked removed.
+const UP = { files: [] }; window.__MR_UP = UP;
+const normMeet = (x) => String(x || '').toLowerCase().replace(/championships?/g, '').replace(/nationals?/g, 'national').replace(/[^a-z0-9]/g, '');
+const RORDER = (meet, rd) => /qualifier/i.test(meet) ? 1 : rd === 'Prelim' ? 1 : rd === 'Semifinal' ? 2 : 3;
+function upSection() {
+  return `<section class="mr-up"><div class="mr-evhead"><h2>Upload DiveMeets results PDFs</h2></div>
+    <p class="mr-sub">Drop any DiveMeets <b>Event Results</b> or <b>Event Detailed Results</b> PDF, one or many at once: prelims, semifinals, finals or qualifiers. Detailed results bring every dive and every judge's award. Each event is checked before anything is saved (places in order; every dive equals net × D.D.; dives add up to the round). Uploading an event again replaces it.</p>
+    <label class="mr-drop" id="upDrop"><input type="file" id="upFile" accept="application/pdf,.pdf" multiple hidden><b>Drop PDFs here</b> or click to choose</label>
+    <div id="upPrev">${upPreview()}</div></section>`;
+}
+function upPreview() {
+  if (!UP.files.length) return '';
+  const evs = UP.files.flatMap(f => f.res ? f.res.events.map(e => ({ f, e })) : []);
+  const okN = evs.filter(x => !x.f.res.problems.length).length;
+  return `<div class="mr-tw"><table><thead><tr><th class="t">File</th><th class="t">Kind</th><th class="t">Meet</th><th class="t">Event</th><th class="t">Round</th><th>Divers</th><th>Dives</th><th class="t">Check</th></tr></thead><tbody>
+    ${UP.files.map(f => !f.res ? `<tr><td class="t">${esc(f.name)}</td><td class="t" colspan="7">${f.err ? '<b>Not read:</b> ' + esc(f.err) : 'Reading…'}</td></tr>`
+      : !f.res.events.length ? `<tr class="bad"><td class="t">${esc(f.name)}</td><td class="t" colspan="7">${esc(f.res.problems.join(' '))}</td></tr>`
+      : f.res.events.map((e, i) => `<tr class="${f.res.problems.length ? 'bad' : ''}"><td class="t">${i ? '' : esc(f.name)}</td><td class="t">${f.res.kind === 'detailed' ? 'Detailed results' : 'Event results'}</td><td class="t">${esc(f.meet)}</td><td class="t">${esc(e.title)}</td><td class="t">${esc(e.round)}</td><td>${e.rows.length}</td><td>${e.rows.reduce((t, r) => t + (r.dives ? r.dives.length : 0), 0) || ''}</td>
+        <td class="t">${i ? '' : f.res.problems.length ? '<b>Will not save:</b> ' + esc(f.res.problems.slice(0, 3).join(' ')) + (f.res.problems.length > 3 ? ` (+${f.res.problems.length - 3} more)` : '') : 'All checks pass'}</td></tr>`).join('')).join('')}
+    </tbody></table></div>
+    <div class="mr-btns"><button type="button" class="btn btn-sm" id="upClear">Clear</button><button type="button" class="btn btn-sm btn-primary" id="upSave"${okN ? '' : ' disabled'}>Save ${okN} event${okN === 1 ? '' : 's'} to Meet Results</button></div>`;
+}
+async function upRead(files) {
+  let have = [];
+  try { have = (await nq('SELECT DISTINCT meet_name, meet_year FROM hp_results.manual_results WHERE removed_at IS NULL')).rows; } catch (e) { }
+  for (const file of files) {
+    const f = { name: file.name }; UP.files.push(f); $('upPrev').innerHTML = upPreview();
+    try {
+      f.res = await window.DMPDF.read(file);
+      const hit = have.find(h => +h.meet_year === f.res.year && normMeet(h.meet_name) === normMeet(f.res.meet));
+      f.meet = hit ? hit.meet_name : f.res.meet;
+    } catch (e) { f.err = e.message || String(e); }
+    $('upPrev').innerHTML = upPreview();
+  }
+}
+async function upSave(who, why) {
+  const by = who || 'Meet Results PDF upload'; const day = new Date().toISOString().slice(0, 10);
+  let nEv = 0, nRows = 0, nDives = 0; const meets = new Set();
+  for (const f of UP.files.filter(x => x.res && !x.res.problems.length)) {
+    const kind = f.res.kind === 'detailed' ? 'Event Detailed Results' : 'Event Results';
+    const note = [`DiveMeets ${kind} PDF "${f.name}", uploaded in Meet Results ${day}`, why].filter(Boolean).join(' · ');
+    const year = String(f.res.year), meet = f.meet;
+    // Clubs: detailed results print an abbreviation only; use the full club already on file for the diver when there is one.
+    const clubs = {};
+    if (f.res.kind === 'detailed') { try { (await nq(`SELECT diver_name, max(team_name) AS team FROM hp_results.manual_results WHERE meet_name = $1 AND meet_year = $2 AND team_name IS NOT NULL GROUP BY 1`, [meet, year])).rows.forEach(r => { clubs[r.diver_name.toLowerCase()] = r.team; }); } catch (e) { } }
+    for (const e of f.res.events) {
+      const ord = String(RORDER(meet, e.round));
+      await nq(`UPDATE hp_results.manual_results SET removed_at = now() WHERE removed_at IS NULL AND meet_name = $1 AND meet_year = $2 AND event_name = $3 AND round_label = $4`, [meet, year, e.title, e.round]);
+      for (let i = 0; i < e.rows.length; i += 50) {
+        const ch = e.rows.slice(i, i + 50), vals = [], P = [];
+        ch.forEach(r => { const b = P.length; vals.push('(' + Array.from({ length: 13 }, (_, j) => '$' + (b + j + 1)).join(',') + ')');
+          P.push(meet, year, e.title, e.round, ord, r.exh ? 'E' : r.place != null ? String(r.place) : (r.mark || null), r.name, clubs[r.name.toLowerCase()] || r.club || null,
+            r.round != null ? String(r.round) : null, r.dd != null ? String(r.dd) : null, r.total != null ? String(r.total) : null, note, by); });
+        await nq(`INSERT INTO hp_results.manual_results (meet_name, meet_year, event_name, round_label, round_order, place, diver_name, team_name, round_score, dd, total_score, source_note, entered_by) VALUES ${vals.join(',')}`, P);
+      }
+      nRows += e.rows.length;
+      if (f.res.kind === 'detailed') {
+        await nq(`UPDATE hp_results.manual_dives SET removed_at = now() WHERE removed_at IS NULL AND meet_name = $1 AND meet_year = $2 AND event_name = $3 AND round_label = $4`, [meet, year, e.title, e.round]);
+        const D = e.rows.flatMap(r => r.dives.map(d => ({ r, d })));
+        for (let i = 0; i < D.length; i += 60) {
+          const ch = D.slice(i, i + 60), vals = [], P = [];
+          ch.forEach(({ r, d }) => { const b = P.length; vals.push('(' + Array.from({ length: 15 }, (_, j) => '$' + (b + j + 1)).join(',') + ')');
+            P.push(meet, year, e.title, e.round, r.name, String(d.n), d.dive, d.height, String(d.dd), d.judges.map((j, k) => `J${k + 1}:${j}`).join('; '), String(d.net), String(d.score), String(d.run), note, by); });
+          await nq(`INSERT INTO hp_results.manual_dives (meet_name, meet_year, event_name, round_label, diver_name, dive_order, dive_number, height, dd, judges, net_score, score, running_total, source_note, entered_by) VALUES ${vals.join(',')}`, P);
+        }
+        nDives += D.length;
+      }
+      nEv++; meets.add(meet + '|' + year);
+    }
+  }
+  return { nEv, nRows, nDives, meets: [...meets] };
+}
+function upWire() {
+  const drop = $('upDrop'); if (!drop) return;
+  $('upFile').onchange = (e) => { upRead([...e.target.files]); e.target.value = ''; };
+  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
+  drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); upRead([...e.dataTransfer.files].filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf')); };
+  $('upPrev').onclick = (e) => {
+    if (e.target.id === 'upClear') { UP.files = []; $('upPrev').innerHTML = ''; }
+    if (e.target.id === 'upSave') {
+      const ok = UP.files.filter(x => x.res && !x.res.problems.length);
+      askReason('Save uploaded results', `${ok.reduce((t, f) => t + f.res.events.length, 0)} events from ${ok.length} PDF${ok.length === 1 ? '' : 's'}. Earlier rows for the same events and rounds are replaced.`, async (w, y) => {
+        try {
+          const r = await upSave(w, y);
+          toast(`Saved ${r.nEv} events: ${r.nRows} results${r.nDives ? ', ' + r.nDives + ' dives' : ''}.`);
+          UP.files = []; $('upPrev').innerHTML = '';
+          await loadCatalog();
+          const [mn, my] = (r.meets[0] || '').split('|'); const m = S.meets.find(x => x.src === 'hand' && x.name === mn && String(x.year) === my);
+          if (m) { show('meet'); openMeet(m.id); }
+        } catch (e) { toast('Could not save: ' + (e.message || e)); }
+      });
+    }
+  };
+}
+
 function renderEnter() {
   const V = $('vEnter');
-  V.innerHTML = `<div class="mr-evhead"><h2>Enter results by hand</h2></div>
+  V.innerHTML = upSection() + `<div class="mr-evhead"><h2>Or type or paste results</h2></div>
     <p class="mr-sub">For a meet that is not in the results database yet. Paste rows straight from Excel or a results PDF: one diver per line, columns in this order: <b>Place, Diver, Club, Round score, D.D., Total</b>. Leave Total blank when nothing carries over. For synchro, type the pair as "Diver A / Diver B". Hand-entered results are marked as such everywhere.</p>
     <div class="mr-form">
       <label>Meet name<input id="eMeet" class="hp-input" placeholder="2026 USA Diving Winter Nationals"></label>
@@ -722,6 +820,7 @@ function renderEnter() {
       <p class="mr-sub">${rows.length} rows${bad.length ? `, <b>${bad.length} need fixing</b> (highlighted)` : ', all readable'}.</p>` : '';
     return { rows, bad };
   };
+  upWire();
   $('eCheck').onclick = check;
   $('eSave').onclick = () => {
     const { rows, bad } = check();
