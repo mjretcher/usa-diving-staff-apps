@@ -1826,6 +1826,66 @@ CREATE TABLE IF NOT EXISTS hp_results.meet_status (
     PRIMARY KEY (meet_name, meet_year)
 );
 
+-- Synchro partners. Before Aug 2026 the DiveMeets scrape kept only the first diver of a
+-- synchro pair (core.result_phases.diver2_name is null). The partner is read back from the
+-- published results in core.event_results, which list both divers of a pair with the same
+-- place and score; a staff confirmation in hp_results.synchro_partners overrides that.
+-- One staff row per lead diver per event (it covers every round of the event).
+CREATE TABLE IF NOT EXISTS hp_results.synchro_partners (
+    id            BIGSERIAL PRIMARY KEY,
+    meet_id       TEXT NOT NULL,
+    event_id      TEXT NOT NULL,
+    diver_id      TEXT NOT NULL,
+    diver_name    TEXT,
+    partner_name  TEXT NOT NULL,
+    partner_id    TEXT,
+    partner_team  TEXT,
+    note          TEXT,
+    changed_by    TEXT,
+    changed_at    TIMESTAMPTZ DEFAULT now(),
+    removed_at    TIMESTAMPTZ,
+    removed_by    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_hpr_syncp_meet ON hp_results.synchro_partners(meet_id);
+
+-- Partner read from the published results: the lead diver's row in core.event_results (same
+-- meet, same score) and exactly one other diver with that event, round, place and score.
+-- A round with no match takes the partner from the event's other rounds when there is only one.
+CREATE OR REPLACE VIEW hp_results.synchro_partner_auto AS
+WITH miss AS (
+  SELECT p.meet_id::text AS meet_id, p.event_id::text AS event_id, p.result_set_id::text AS result_set_id,
+         p.diver_id::text AS diver_id, p.posted_score::numeric AS posted_score
+    FROM core.result_phases p
+   WHERE p.is_synchronized AND p.diver2_name IS NULL AND p.diver_name NOT LIKE '%/%'),
+m AS (
+  SELECT mi.meet_id, mi.event_id, mi.result_set_id, mi.diver_id, pa.diver_id_dm AS partner_id,
+         trim(coalesce(pa.diver_first, '') || ' ' || coalesce(pa.diver_last, '')) AS partner_name, pa.team_name AS partner_team,
+         count(*) OVER (PARTITION BY mi.meet_id, mi.event_id, mi.result_set_id, mi.diver_id) AS k
+    FROM miss mi
+    JOIN core.event_results l ON l.meet_id_dm = mi.meet_id AND l.is_synchro AND l.diver_id_dm = mi.diver_id AND l.score = mi.posted_score
+    JOIN core.event_results pa ON pa.meet_id_dm = l.meet_id_dm AND pa.is_synchro AND pa.event_name = l.event_name AND pa.round = l.round
+                              AND pa.score = l.score AND pa.place IS NOT DISTINCT FROM l.place AND pa.diver_id_dm <> l.diver_id_dm),
+u AS (SELECT * FROM m WHERE k = 1),
+ev AS (
+  SELECT meet_id, event_id, diver_id, min(partner_id) AS partner_id, min(partner_name) AS partner_name, min(partner_team) AS partner_team
+    FROM u GROUP BY 1, 2, 3 HAVING count(DISTINCT partner_name) = 1)
+SELECT meet_id, event_id, result_set_id, diver_id, partner_id, partner_name, partner_team, 'published'::text AS how FROM u
+UNION ALL
+SELECT mi.meet_id, mi.event_id, mi.result_set_id, mi.diver_id, ev.partner_id, ev.partner_name, ev.partner_team, 'other_round'
+  FROM miss mi JOIN ev USING (meet_id, event_id, diver_id)
+ WHERE NOT EXISTS (SELECT 1 FROM u WHERE u.meet_id = mi.meet_id AND u.event_id = mi.event_id AND u.result_set_id = mi.result_set_id AND u.diver_id = mi.diver_id);
+
+-- The partner to show: a staff confirmation first, else the published-results match.
+CREATE OR REPLACE VIEW hp_results.synchro_partner_resolved AS
+SELECT p.meet_id::text AS meet_id, p.event_id::text AS event_id, p.result_set_id::text AS result_set_id, p.diver_id::text AS diver_id,
+       coalesce(s.partner_name, a.partner_name) AS partner_name, coalesce(s.partner_id, a.partner_id) AS partner_id,
+       coalesce(s.partner_team, a.partner_team) AS partner_team,
+       CASE WHEN s.id IS NOT NULL THEN 'staff' ELSE a.how END AS how, s.changed_at, s.note
+  FROM core.result_phases p
+  LEFT JOIN hp_results.synchro_partners s ON s.removed_at IS NULL AND s.meet_id = p.meet_id::text AND s.event_id = p.event_id::text AND s.diver_id = p.diver_id::text
+  LEFT JOIN hp_results.synchro_partner_auto a ON a.meet_id = p.meet_id::text AND a.event_id = p.event_id::text AND a.result_set_id = p.result_set_id::text AND a.diver_id = p.diver_id::text
+ WHERE p.is_synchronized AND p.diver2_name IS NULL AND p.diver_name NOT LIKE '%/%' AND (s.id IS NOT NULL OR a.partner_name IS NOT NULL);
+
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'usad_app') THEN
@@ -1834,6 +1894,8 @@ BEGIN
     GRANT SELECT, INSERT ON hp_results.list_snapshots TO usad_app;
     GRANT SELECT ON hp_results.change_log TO usad_app;
     GRANT DELETE ON hp_results.athlete_status TO usad_app;
+    GRANT SELECT, INSERT, UPDATE ON hp_results.synchro_partners TO usad_app;
+    GRANT SELECT ON hp_results.synchro_partner_auto, hp_results.synchro_partner_resolved TO usad_app;
     GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA hp_results TO usad_app;
   END IF;
 END $$;

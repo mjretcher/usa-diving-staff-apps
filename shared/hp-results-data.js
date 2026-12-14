@@ -73,6 +73,7 @@ async function loadRowsNow() {
       place: num(x.place), posted: num(x.posted_score), gender: x.gender, discipline: x.discipline,
       sync: x.is_synchronized === true || x.is_synchronized === 't' || /^Synchro/.test(x.discipline || '') });
   }
+  await fillSyncPartners(rows, x => !!x.sync && !x.name2 && !/\//.test(x.name || ''), (x, p) => { x.id2 = p.partner_id || ('name:' + normName(p.partner_name)); x.name2 = p.partner_name; });
   // A hand-entered diver takes the database id of the same name, so one person is one person across meets.
   const idByName = {}; rows.forEach(x => { idByName[normName(x.name)] = x.id; if (x.id2) idByName[normName(x.name2)] = x.id2; });
   const hid = (n) => idByName[normName(n)] || ('name:' + normName(n));
@@ -176,5 +177,18 @@ function setCitizenship(id, name, v, done) {
   });
 }
 
-window.HPR = { nq, esc, num, normName, ROUND_RANK, MEETS, D, parseEvent, loadOverlays, loadRows, officialOrder, notEligible, askReason, setCitizenship };
+/* Synchro pairs scraped with one diver (before Aug 2026): the partner from the published results
+   or a staff confirmation (view hp_results.synchro_partner_resolved; Meet Results confirms them).
+   rows need meetId, eventId, rs, id. */
+async function fillSyncPartners(rows, needs, set) {
+  const miss = rows.filter(needs); if (!miss.length) return;
+  const ids = [...new Set(miss.map(x => x.meetId))];
+  let res = [];
+  try { res = (await nq(`SELECT meet_id, event_id, result_set_id, diver_id, partner_name, partner_id, partner_team, how FROM hp_results.synchro_partner_resolved WHERE meet_id = ANY($1::text[])`, ['{' + ids.join(',') + '}'])).rows; } catch (e) { return; }
+  const k = {}, ke = {};
+  res.forEach(p => { k[[p.meet_id, p.event_id, p.result_set_id, p.diver_id].join('|')] = p; if (p.how === 'staff') ke[[p.meet_id, p.event_id, p.diver_id].join('|')] = p; });
+  miss.forEach(x => { const p = k[[x.meetId, x.eventId, x.rs, x.id].join('|')] || ke[[x.meetId, x.eventId, x.id].join('|')]; if (p) set(x, p); });
+}
+
+window.HPR = { fillSyncPartners, nq, esc, num, normName, ROUND_RANK, MEETS, D, parseEvent, loadOverlays, loadRows, officialOrder, notEligible, askReason, setCitizenship };
 })();

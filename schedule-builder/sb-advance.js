@@ -454,6 +454,25 @@ function advParseResults(lines) {
   });
   return { meet, title, titleMeta, rows, problems, unranked };
 }
+// A combined session's Event Results printout (e.g. synchro men's platform and
+// women's 3m) prints one "Event :" section per event. Split it into one line
+// list per event, each led by the meet heading, so each reads like its own PDF.
+// A page break that repeats the same event heading stays in that event.
+function advSplitResultSections(lines) {
+  const txt = l => String(l.text || l || '').replace(/\s+/g, ' ').trim();
+  const head = lines.find(l => /^\d{4}\s.+/.test(txt(l)) && !/Event\s*:/i.test(txt(l)));
+  const secs = []; let cur = null;
+  for (const l of lines) {
+    const em = txt(l).match(/\bEvent\s*:\s*(.+)$/i);
+    if (em) {
+      const t = em[1].trim();
+      cur = secs.find(x => x.title === t) || null;
+      if (!cur) { cur = { title: t, lines: head ? [head] : [] }; secs.push(cur); }
+    }
+    if (cur) cur.lines.push(l);
+  }
+  return secs.length > 1 ? secs.map(x => x.lines) : [lines];
+}
 // The sheet must be the same sex, board and synchro as the event it was dropped on.
 function advSheetFits(meta, ev) {
   if (!meta || !ev) return 'The sheet title could not be read.';
@@ -471,6 +490,14 @@ async function advImport(evId, fileList) {
   UI.advBusy = true; UI.advMsg = null; render();
   try {
     const lines = await annPdfSheetLines(f);
+    const parts = advSplitResultSections(lines);
+    if (parts.length > 1 && advParseResults(parts[0]).rows.length) {
+      // Combined results: each event goes to the event here that fits it (this one first).
+      const log = [];
+      for (const part of parts) await advResultsSection(f, part, log, ev);
+      UI.advMsg = { bad: log.some(l => /not loaded|fits/.test(l)), lines: log };
+      UI.advBusy = false; render(); return;
+    }
     const p = advParseResults(lines);
     const mis = p.title ? advSheetFits(p.titleMeta, ev) : '';
     const st = !p.rows.length ? advStartFromLines(lines) : null;
@@ -510,21 +537,30 @@ async function advImportMany(fileList) {
         (st.multi || [st]).forEach(x => { const ev = advRouteStart(f, x, log); if (ev && ev.round !== 'Final') UI.advEv = ev.id; });
         continue;
       }
-      if (p.problems.length || !p.rows.length) { log.push(`${f.name}: not loaded. ${p.problems[0] || 'No divers were read.'}`); continue; }
-      const want = /qualifier/i.test(p.meet) ? 'Qualifier' : 'Prelim';
-      const hits = advAllEvents().map(x => x.ev).filter(ev => !advSheetFits(p.titleMeta, ev) && ev.round === want);
-      if (hits.length !== 1) { log.push(`${f.name}: "${p.title}" ${hits.length ? 'fits ' + hits.length + ' events' : 'fits no ' + want.toLowerCase()} here. Drop it on its event below.`); continue; }
-      const ev = hits[0];
-      const resObj = { file: f.name, meet: p.meet, title: p.title, at: new Date().toISOString(), rows: p.rows, unranked: p.unranked || [] };
-      advSave(a => advPutRes(a, ev.id, resObj));
-      log.push(`${f.name}: ${p.rows.length} read onto ${evName(ev)}.`);
-      const mr = await advToMeetResults(ev, resObj); if (mr) log.push(mr);
-      UI.advEv = ev.id;
+      for (const part of advSplitResultSections(lines)) await advResultsSection(f, part, log);
     } catch (e) { log.push(`${f.name}: ${e.message || 'could not be read'}`); }
   }
   UI.advBusy = false;
   UI.advMsg = { bad: log.some(l => /not loaded|fits/.test(l)), lines: log };
   render();
+}
+// One event's results (a whole PDF, or one section of a combined one): put it on
+// the one event here whose sex, board and synchro agree (prefer: the event it was
+// dropped on, when it fits), the qualifier for a qualifier meet, else the prelim.
+async function advResultsSection(f, lines, log, prefer) {
+  const p = advParseResults(lines);
+  const nm = p.title ? `${f.name} (${p.title})` : f.name;
+  if (p.problems.length || !p.rows.length) { log.push(`${nm}: not loaded. ${p.problems[0] || 'No divers were read.'}`); return null; }
+  const want = /qualifier/i.test(p.meet) ? 'Qualifier' : 'Prelim';
+  const hits = prefer && !advSheetFits(p.titleMeta, prefer) ? [prefer] : advAllEvents().map(x => x.ev).filter(ev => !advSheetFits(p.titleMeta, ev) && ev.round === want);
+  if (hits.length !== 1) { log.push(`${nm}: ${hits.length ? 'fits ' + hits.length + ' events' : 'fits no ' + want.toLowerCase()} here. Drop it on its event below.`); return null; }
+  const ev = hits[0];
+  const resObj = { file: f.name, meet: p.meet, title: p.title, at: new Date().toISOString(), rows: p.rows, unranked: p.unranked || [] };
+  advSave(a => advPutRes(a, ev.id, resObj));
+  log.push(`${nm}: ${p.rows.length} read onto ${evName(ev)}.`);
+  const mr = await advToMeetResults(ev, resObj); if (mr) log.push(mr);
+  UI.advEv = ev.id;
+  return ev;
 }
 function advDropMany(e) { e.preventDefault(); e.stopPropagation(); try { e.currentTarget.classList.remove('ann-dz-over'); } catch (x) { } advDropAny(e.dataTransfer && e.dataTransfer.files); }
 function advDrop(e, evId) { e.preventDefault(); e.stopPropagation(); try { e.currentTarget.classList.remove('ann-dz-over'); } catch (x) { } advImport(evId, e.dataTransfer && e.dataTransfer.files); }

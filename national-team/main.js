@@ -96,7 +96,7 @@ function fillPartner(r) {
 async function loadRows() {
   const ids = SEQUENCE.filter(m => m.id).map(m => `'${m.id}'`).join(',');
   const r = await nq(
-    `SELECT meet_id, event_id, gender, discipline, round_stage, place, diver_id::text AS diver_id, diver_name, team_name,
+    `SELECT meet_id, event_id, result_set_id, gender, discipline, round_stage, place, diver_id::text AS diver_id, diver_name, team_name,
             posted_score, phase_score_from_dives, phase_dive_count, is_synchronized,
             diver2_id::text AS diver2_id, diver2_name, team2_name
        FROM core.result_phases
@@ -104,13 +104,18 @@ async function loadRows() {
         AND gender IN ('Female','Male')
         AND discipline IN ('3m','Platform','Synchronized 3m','Synchronized Platform')
         AND event_level IN ('Senior','Senior/Open')`);
-  return r.rows.map(x => ({
+  const rows = r.rows.map(x => ({
+    meetId: String(x.meet_id), eventId: String(x.event_id), rs: String(x.result_set_id),
     meet: String(x.meet_id), gender: x.gender, discipline: x.discipline, round: x.round_stage,
     place: num(x.place), id: String(x.diver_id), name: x.diver_name, team: x.team_name || '',
     posted: num(x.posted_score), list: num(x.phase_score_from_dives), nd: num(x.phase_dive_count),
     sync: x.is_synchronized === true || x.is_synchronized === 't' || /^Synchro/.test(x.discipline),
     id2: x.diver2_id ? String(x.diver2_id) : null, name2: x.diver2_name || null, team2: x.team2_name || '',
-  })).map(fillPartner).concat(await handRows());
+  })).map(fillPartner);
+  // Partners the published results or staff have filled in (Meet Results) for pairs still showing one diver.
+  if (window.HPR && window.HPR.fillSyncPartners) await window.HPR.fillSyncPartners(rows, x => x.sync && !x.name2,
+    (x, p) => { x.id2 = p.partner_id || 'name:' + p.partner_name.toLowerCase(); x.name2 = p.partner_name; x.team2 = p.partner_team || ''; });
+  return rows.concat(await handRows());
 }
 // Meets in the window that the results database does not have yet but staff entered from the official PDFs
 // (shared/hp-results-data.js). Such a meet counts like any other; while it is marked not complete, results from it are provisional.

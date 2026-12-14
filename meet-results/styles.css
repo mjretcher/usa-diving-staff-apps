@@ -212,3 +212,14 @@ body.hp-app .mr-main { max-width: 1600px; }
 .mr-vband.b49 { background: var(--brand-pool); color: #fff; }
 .mr-vband.b48 { background: #8fc3ea; color: var(--brand-blue); }
 @media (max-width: 900px) { .mr-vol-bands { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+/* ---------- Synchro partners ---------- */
+.mr-syncp { margin: 0 0 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.mr-sp { display: flex; flex-direction: column; gap: 10px; }
+.mr-sp-sum { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 14px; }
+.mr-sp-meet { display: flex; flex-direction: column; gap: 6px; }
+.mr-sp-sel { min-width: 280px; max-width: 460px; }
+.mr-sp-in { margin-top: 4px; min-width: 240px; }
+.mr-names { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
+.mr-names .ok { color: var(--brand-pool); font-weight: 600; }
+.mr-names .ask { color: var(--brand-blue); font-weight: 700; }

@@ -171,6 +171,9 @@ async function openMeet(id) {
         score_analysis_mode, gender, discipline, event_level, age_group, event_round, round_stage, is_synchronized
       FROM core.result_phases WHERE meet_id = $1`, [m.id])).rows;
   } catch (e) { $('mrMeetHead').innerHTML = `<div class="mr-err">Could not read this meet: ${esc(e.message)}</div>`; return; }
+  // Synchro pairs scraped with one diver: fill the partner in (published results or staff confirmation).
+  S.syncLeft = m.src !== 'hand' && window.MRPartners ? await window.MRPartners.apply(rows, m.id) : 0;
+  const sp = $('mrSyncP'); if (sp) { sp.innerHTML = ''; sp.hidden = true; }
   await loadOverlays(m);
   S.events = buildEvents(rows);
   renderMeet();
@@ -229,7 +232,7 @@ function buildEvents(rows) {
       // A synchro team is the pair: the same diver can dive with two partners in one event.
       const did = String(r.diver_id) + (r.diver2_id ? '+' + r.diver2_id : '');
       let d = divers.get(did);
-      if (!d) { d = { id: did, name: r.diver_name || '', name2: r.diver2_name || '', team: r.team_name || '', nat: r.nat || '', r: {} }; divers.set(did, d); }
+      if (!d) { d = { id: did, name: r.diver_name || '', name2: r.diver2_name || '', how: r.partnerHow || '', team: r.team_name || '', nat: r.nat || '', r: {} }; divers.set(did, d); }
       const k = String(r.result_set_id);
       const prev = d.r[k];
       const cum = truthy(r.score_is_cumulative);
@@ -408,7 +411,8 @@ function renderMeet() {
   const m = S.meet;
   $('mrMeetHead').innerHTML = `<div class="mr-mh"><div><h2>${esc(m.name)}</h2><div class="mr-sub">${esc(m.cat)} · ${m.year} · ${S.events.length} events · ${m.src === 'hand' ? 'entered by hand' : 'DiveMeets results, official as published'}</div></div>
     <div class="mr-btns">${S.hpReady ? `<button type="button" class="btn btn-sm" id="mrStatus">${inProgress(m) ? 'Mark complete' : 'Mark not complete yet'}</button>` : ''}<button type="button" class="btn btn-sm" id="mrXlsx">Download meet (Excel)</button></div></div>
-    ${inProgress(m) ? `<div class="mr-checks mr-wip"><b>Not complete yet.</b> Results are still coming in; events without a final are not finished. </div>` : ''}`;
+    ${inProgress(m) ? `<div class="mr-checks mr-wip"><b>Not complete yet.</b> Results are still coming in; events without a final are not finished. </div>` : ''}
+    ${S.syncLeft ? `<div class="mr-checks"><b>${S.syncLeft} synchro pair${S.syncLeft === 1 ? '' : 's'} with one diver on file.</b> The results on file name only the first diver. <button type="button" class="mr-link" id="mrSyncBtn">Confirm the partner${S.syncLeft === 1 ? '' : 's'}</button></div>` : ''}`;
   $('mrEvents').innerHTML = S.events.map((e, i) => `<button type="button" role="tab" class="mr-evtab${i === S.cur ? ' on' : ''}" data-ev="${i}" aria-selected="${i === S.cur}">${esc(e.title)}</button>`).join('');
   renderEvent();
 }
@@ -481,8 +485,11 @@ function detailHtml(E, d) {
      <button type="button" class="mr-link" data-cit="us">Mark U.S. citizen</button> <button type="button" class="mr-link" data-cit="not_eligible">Mark not eligible</button>${st ? ' <button type="button" class="mr-link" data-cit="clear">Clear</button>' : ''}</div>`;
   const c = d.noPlace && !hand ? corrFor(E.id, d.last.key, d.id.split('+')[0]) : null;
   const fix = d.noPlace && !hand ? `<div class="mr-fix"><b>No place in the ${esc(d.last.label.toLowerCase())}.</b> DiveMeets published this result without a place, usually because it was an exhibition entry. ${c ? `<b>Corrected: counts as a placed result</b> <span class="mr-sub">(${esc(c.changed_by || 'staff')}, ${esc(String(c.changed_at || '').slice(0, 10))}${c.note ? ': ' + esc(c.note) : ''})</span> <button type="button" class="mr-link" data-uncorr="${esc(c.id)}">Undo</button>` : `<button type="button" class="mr-link" data-corr="1">Correct: count this result</button>`} Official places stay as printed; lists that use this result recalculate.</div>` : '';
+  const howTxt = { published: 'read from the published results', other_round: "read from the published results of this event's other round", staff: 'confirmed by staff' }[d.how];
+  const pair = hand || !E.sync || /\//.test(d.name) ? '' : `<div class="mr-fix"><b>Synchro partner:</b> ${d.name2 ? esc(d.name2) + (howTxt ? ` <span class="mr-sub">(${howTxt})</span>` : '') : 'not on file (the results name only the first diver).'}
+     ${!d.name2 || d.how ? `<button type="button" class="mr-link" data-sp="1">${d.name2 ? 'Change' : 'Confirm the partner'}</button>` : ''}</div>`;
   const ae = hand ? '' : `<div class="mr-fix"><a class="mr-link" href="../athlete-evaluation/#view=divelog&a=${encodeURIComponent(d.id.split('+')[0])}">${esc(d.name)}: every dive on file and head to head, in Athlete Evaluation →</a></div>`;
-  return `<div class="mr-detail">${fix}${cit}${ae}${dives}</div>`;
+  return `<div class="mr-detail">${fix}${pair}${cit}${ae}${dives}</div>`;
 }
 async function loadDives(E, d) {
   const key = E.id + '|' + d.id;
@@ -706,7 +713,7 @@ async function downloadXlsx(only) {
 /* ================= Upload DiveMeets PDFs ================= */
 // Event Results (place, club, D.D., total) and Event Detailed Results (every dive and judge) both load here.
 // A new upload for the same meet, event and round replaces the earlier rows; they are kept, marked removed.
-const UP = { files: [] }; window.__MR_UP = UP;
+const UP = { files: [], names: {}, abbr: [] }; window.__MR_UP = UP;
 const normMeet = (x) => String(x || '').toLowerCase().replace(/championships?/g, '').replace(/nationals?/g, 'national').replace(/[^a-z0-9]/g, '');
 const RORDER = (meet, rd) => /qualifier/i.test(meet) ? 1 : rd === 'Prelim' ? 1 : rd === 'Semifinal' ? 2 : 3;
 function upSection() {
@@ -725,6 +732,7 @@ function upPreview() {
       : f.res.events.map((e, i) => `<tr class="${f.res.problems.length ? 'bad' : ''}"><td class="t">${i ? '' : esc(f.name)}</td><td class="t">${f.res.kind === 'detailed' ? 'Detailed results' : 'Event results'}</td><td class="t">${esc(f.meet)}</td><td class="t">${esc(e.title)}</td><td class="t">${esc(e.round)}</td><td>${e.rows.length}</td><td>${e.rows.reduce((t, r) => t + (r.dives ? r.dives.length : 0), 0) || ''}</td>
         <td class="t">${i ? '' : f.res.problems.length ? '<b>Will not save:</b> ' + esc(f.res.problems.slice(0, 3).join(' ')) + (f.res.problems.length > 3 ? ` (+${f.res.problems.length - 3} more)` : '') : 'All checks pass'}</td></tr>`).join('')).join('')}
     </tbody></table></div>
+    ${upNamesHtml()}
     <div class="mr-btns"><button type="button" class="btn btn-sm" id="upClear">Clear</button><button type="button" class="btn btn-sm btn-primary" id="upSave"${okN ? '' : ' disabled'}>Save ${okN} event${okN === 1 ? '' : 's'} to Meet Results</button></div>`;
 }
 async function upRead(files) {
@@ -739,6 +747,78 @@ async function upRead(files) {
     } catch (e) { f.err = e.message || String(e); }
     $('upPrev').innerHTML = upPreview();
   }
+  await upResolveNames(); $('upPrev').innerHTML = upPreview();
+}
+/* Synchro Event Results print first initials ("M. Weinrich (JDA)"). Match each to a full name:
+   the same meet's detailed results or hand entries first, then divers on file with that last name,
+   first initial and club code. A clear match is filled in; anything else asks staff to pick. */
+const ABBR = /^([A-Z])\.\s*(\S.*)$/;
+const SUFFIX = /\s+(jr\.?|sr\.?|ii|iii|iv|v)$/i;
+const sexKey = (t) => /mixed/i.test(t || '') ? '' : /\b(women|girls?|female)\b/i.test(t || '') ? 'F' : /\b(men|boys?|male)\b/i.test(t || '') ? 'M' : '';
+const nameKey = (t) => String(t || '').toLowerCase().replace(/[^a-z ]/g, '');
+const lastOf = (full) => nameKey(String(full || '').trim().replace(SUFFIX, '').split(/\s+/).slice(1).join(' '));
+function upAbbrs() {
+  const out = new Map();
+  UP.files.forEach(f => f.res && f.res.kind === 'summary' && f.res.events.forEach(e => e.rows.forEach(r => (r.people || []).forEach(p => {
+    const m = ABBR.exec(p.name); if (!m) return;
+    const k = p.name + '|' + (p.club || '');
+    if (!out.has(k)) out.set(k, { k, printed: p.name, club: p.club || '', init: m[1], last: m[2].replace(SUFFIX, '').trim(), year: f.res.year, meet: f.meet, g: sexKey(e.title), cands: [] });
+  }))));
+  return [...out.values()];
+}
+async function upResolveNames() {
+  const A = upAbbrs(); UP.abbr = A; if (!A.length) return;
+  const lasts = [...new Set(A.map(a => a.last.toLowerCase().replace(/[^a-z ]/g, '_')))];
+  const pool = [];
+  // This upload's own full names (detailed results print them), and the meet's entries on file.
+  UP.files.forEach(f => f.res && f.res.events.forEach(e => e.rows.forEach(r => (r.people || r.names.map(n => ({ name: n, club: r.club })) ).forEach(p => {
+    if (!ABBR.test(p.name)) pool.push({ name: p.name, team: '', code: p.club || '', y: f.res.year, here: 1 }); }))));
+  const meets = [...new Set(UP.files.filter(f => f.res).map(f => f.meet + '|' + f.res.year))];
+  try {
+    for (const mk of meets) { const [mn, my] = mk.split('|');
+      (await nq(`SELECT DISTINCT diver_name, team_name FROM hp_results.manual_results WHERE removed_at IS NULL AND meet_name = $1 AND meet_year = $2`, [mn, my])).rows
+        .forEach(x => x.diver_name.split(/\s+\/\s+/).forEach(n => { if (!ABBR.test(n)) pool.push({ name: n, team: x.team_name || '', code: '', y: +my, here: 1 }); })); }
+    // Club codes: the printout's code (JDA) against every code that diver has competed under.
+    (await nq(`SELECT trim(diver_first || ' ' || diver_last) AS name, string_agg(DISTINCT upper(team_code), ',') AS codes,
+        (array_agg(team_name ORDER BY year DESC))[1] AS team, max(year) AS y, string_agg(DISTINCT gender, ',') AS g
+      FROM core.event_results WHERE lower(diver_last) LIKE ANY($1::text[]) GROUP BY 1`, ['{' + lasts.map(l => '"' + l + '%"').join(',') + '}'])).rows
+      .forEach(x => pool.push({ name: x.name, team: x.team || '', code: x.codes || '', y: num(x.y), g: /Women|Girls/.test(x.g || '') ? 'F' : /Men|Boys/.test(x.g || '') ? 'M' : '' }));
+    (await nq(`SELECT diver_name AS name, (array_agg(team_name ORDER BY meet_year DESC))[1] AS team, max(meet_year) AS y, string_agg(DISTINCT gender, ',') AS g FROM core.result_phases
+      WHERE meet_year >= 2019 AND diver_name NOT LIKE '%/%' AND NOT is_synchronized AND lower(diver_name) LIKE ANY($1::text[]) GROUP BY 1`, ['{' + lasts.map(l => '"% ' + l + '%"').join(',') + '}'])).rows
+      .forEach(x => pool.push({ name: x.name, team: x.team || '', code: '', y: num(x.y), g: /Female/.test(x.g || '') ? 'F' : /Male/.test(x.g || '') ? 'M' : '' }));
+  } catch (e) { }
+  for (const a of A) {
+    const best = new Map();
+    pool.forEach(c => {
+      if (!c.name || c.name[0].toUpperCase() !== a.init || lastOf(c.name) !== nameKey(a.last)) return;
+      if (a.g && c.g && a.g !== c.g) return; // a women's pair has no men in it
+      let sc = 1 + (c.here ? 5 : 0) + (a.club && c.code && c.code.toUpperCase().split(/[,\/ ]+/).includes(a.club.toUpperCase()) ? 3 : 0) + (c.y && c.y >= a.year - 1 ? 1 : 0);
+      const k = c.name.toLowerCase(), o = best.get(k);
+      if (!o) best.set(k, { name: c.name, team: c.team, sc, y: c.y }); else { o.sc = Math.max(o.sc, sc); o.team = o.team || c.team; o.y = Math.max(o.y || 0, c.y || 0); }
+    });
+    a.cands = [...best.values()].sort((x, y) => y.sc - x.sc || (y.y || 0) - (x.y || 0));
+    a.sure = a.cands.length === 1 || (a.cands.length > 1 && a.cands[0].sc - a.cands[1].sc >= 3);
+    if (!(a.k in UP.names)) UP.names[a.k] = a.sure ? a.cands[0].name : '';
+  }
+}
+function upNamesHtml() {
+  const A = UP.abbr || []; if (!A.length) return '';
+  const ask = A.filter(a => !UP.names[a.k]).length;
+  return `<div class="mr-names"><b>Names printed with first initials${ask ? `: ${ask} to check` : ''}</b>
+    <p class="mr-sub">Synchro Event Results print the first initial only. Each is matched to a full name from this meet's other results and the divers on file with that last name, initial and club. Check the ones marked, or keep the name as printed.</p>
+    <div class="mr-tw"><table><thead><tr><th class="t">Printed</th><th class="t">Full name</th><th class="t"></th></tr></thead><tbody>
+    ${A.map(a => `<tr><td class="t">${esc(a.printed)}${a.club ? ` <span class="mr-sub">(${esc(a.club)})</span>` : ''}</td>
+      <td class="t"><select class="hp-input" data-nm="${esc(a.k)}"><option value=""${!UP.names[a.k] ? ' selected' : ''}>Keep as printed</option>
+        ${a.cands.map(c => `<option value="${esc(c.name)}"${UP.names[a.k] === c.name ? ' selected' : ''}>${esc(c.name)}${c.team ? ' (' + esc(c.team) + ')' : ''}</option>`).join('')}</select></td>
+      <td class="t">${UP.names[a.k] ? (a.sure && UP.names[a.k] === (a.cands[0] || {}).name ? '<span class="ok">Matched</span>' : '<span class="ok">Picked</span>') : `<span class="ask">${a.cands.length ? 'Please check' : 'No match on file'}</span>`}</td></tr>`).join('')}
+    </tbody></table></div></div>`;
+}
+// A row's diver name and club with the full names chosen above.
+function upFullRow(r) {
+  if (!r.people || !(UP.abbr || []).length) return { name: r.name, club: r.club };
+  const ps = r.people.map(p => { const full = UP.names[p.name + '|' + (p.club || '')];
+    return { name: full || p.name, club: p.club || '' }; }); // the club stays as printed: a diver's club can change between meets
+  return { name: ps.map(p => p.name).join(' / '), club: [...new Set(ps.map(p => p.club).filter(Boolean))].join(' / ') };
 }
 async function upSave(who, why) {
   const by = who || 'Meet Results PDF upload'; const day = new Date().toISOString().slice(0, 10);
@@ -756,7 +836,8 @@ async function upSave(who, why) {
       for (let i = 0; i < e.rows.length; i += 50) {
         const ch = e.rows.slice(i, i + 50), vals = [], P = [];
         ch.forEach(r => { const b = P.length; vals.push('(' + Array.from({ length: 13 }, (_, j) => '$' + (b + j + 1)).join(',') + ')');
-          P.push(meet, year, e.title, e.round, ord, r.exh ? 'E' : r.place != null ? String(r.place) : (r.mark || null), r.name, clubs[r.name.toLowerCase()] || r.club || null,
+          const fr = upFullRow(r);
+          P.push(meet, year, e.title, e.round, ord, r.exh ? 'E' : r.place != null ? String(r.place) : (r.mark || null), fr.name, clubs[fr.name.toLowerCase()] || fr.club || null,
             r.round != null ? String(r.round) : null, r.dd != null ? String(r.dd) : null, r.total != null ? String(r.total) : null, note, by); });
         await nq(`INSERT INTO hp_results.manual_results (meet_name, meet_year, event_name, round_label, round_order, place, diver_name, team_name, round_score, dd, total_score, source_note, entered_by) VALUES ${vals.join(',')}`, P);
       }
@@ -783,15 +864,16 @@ function upWire() {
   drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
   drop.ondragleave = () => drop.classList.remove('over');
   drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); upRead([...e.dataTransfer.files].filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf')); };
+  $('upPrev').onchange = (e) => { const k = e.target.dataset && e.target.dataset.nm; if (k != null) { UP.names[k] = e.target.value; $('upPrev').innerHTML = upPreview(); } };
   $('upPrev').onclick = (e) => {
-    if (e.target.id === 'upClear') { UP.files = []; $('upPrev').innerHTML = ''; }
+    if (e.target.id === 'upClear') { UP.files = []; UP.names = {}; UP.abbr = []; $('upPrev').innerHTML = ''; }
     if (e.target.id === 'upSave') {
       const ok = UP.files.filter(x => x.res && !x.res.problems.length);
       askReason('Save uploaded results', `${ok.reduce((t, f) => t + f.res.events.length, 0)} events from ${ok.length} PDF${ok.length === 1 ? '' : 's'}. Earlier rows for the same events and rounds are replaced.`, async (w, y) => {
         try {
           const r = await upSave(w, y);
           toast(`Saved ${r.nEv} events: ${r.nRows} results${r.nDives ? ', ' + r.nDives + ' dives' : ''}.`);
-          UP.files = []; $('upPrev').innerHTML = '';
+          UP.files = []; UP.names = {}; UP.abbr = []; $('upPrev').innerHTML = '';
           await loadCatalog();
           const [mn, my] = (r.meets[0] || '').split('|'); const m = S.meets.find(x => x.src === 'hand' && x.name === mn && String(x.year) === my);
           if (m) { show('meet'); openMeet(m.id); }
@@ -803,7 +885,7 @@ function upWire() {
 
 function renderEnter() {
   const V = $('vEnter');
-  V.innerHTML = upSection() + `<div class="mr-evhead"><h2>Or type or paste results</h2></div>
+  V.innerHTML = upSection() + `<section class="mr-up" id="spAllList"></section><div class="mr-evhead"><h2>Or type or paste results</h2></div>
     <p class="mr-sub">For a meet that is not in the results database yet. Paste rows straight from Excel or a results PDF: one diver per line, columns in this order: <b>Place, Diver, Club, Round score, D.D., Total</b>. Leave Total blank when nothing carries over. For synchro, type the pair as "Diver A / Diver B". Hand-entered results are marked as such everywhere.</p>
     <div class="mr-form">
       <label>Meet name<input id="eMeet" class="hp-input" placeholder="2026 USA Diving Winter Nationals"></label>
@@ -854,9 +936,12 @@ function show(view) {
   document.querySelectorAll('#mrViews .hp-tab').forEach(b => b.classList.toggle('active', b.dataset.view === view));
   for (const [v, id] of [['meet', 'vMeet'], ['vol', 'vVol'], ['enter', 'vEnter']]) $(id).hidden = v !== view;
   if (view === 'enter' && !$('vEnter').innerHTML) renderEnter();
+  if (view === 'enter' && window.MRPartners && $('spAllList')) window.MRPartners.open($('spAllList'));
   if (view === 'vol' && window.MRVol) window.MRVol.open();
   try { history.replaceState(null, '', view === 'vol' ? '#vol' : (view === 'meet' && S.meet ? '#m' + encodeURIComponent(S.meet.id) : location.pathname + location.search)); } catch (e) {}
 }
+window.__MR_ask = (t, h, cb) => askReason(t, h, cb);
+window.__MR_refresh = () => { if (S.meet && S.meet.src !== 'hand') openMeet(S.meet.id); };
 window.__MR_open = (id) => { show('meet'); openMeet(id); window.scrollTo(0, 0); };
 $('mrViews').addEventListener('click', e => { const b = e.target.closest('[data-view]'); if (b) show(b.dataset.view); });
 $('mrSearch').addEventListener('input', e => { S.q = e.target.value; renderMeetList(); });
@@ -865,7 +950,8 @@ $('mrTypes').addEventListener('click', e => { const b = e.target.closest('[data-
 $('mrOther').checked = S.other;
 $('mrOther').addEventListener('change', e => { S.other = e.target.checked; try { localStorage.setItem('mr_other', S.other ? '1' : '0'); } catch (x) {} renderMeetList(); });
 $('mrMeetList').addEventListener('click', e => { const b = e.target.closest('[data-meet]'); if (b) openMeet(b.dataset.meet); });
-$('mrMeetHead').addEventListener('click', e => { if (e.target.id === 'mrXlsx') downloadXlsx(); if (e.target.id === 'mrStatus') setMeetStatus(S.meet, inProgress(S.meet) ? 'complete' : 'in_progress'); });
+function openSync(force) { const sp = $('mrSyncP'); if (!sp || !window.MRPartners) return; sp.hidden = false; window.MRPartners.open(sp, S.meet.id, force); sp.scrollIntoView({ block: 'nearest' }); }
+$('mrMeetHead').addEventListener('click', e => { if (e.target.id === 'mrSyncBtn') openSync(); if (e.target.id === 'mrXlsx') downloadXlsx(); if (e.target.id === 'mrStatus') setMeetStatus(S.meet, inProgress(S.meet) ? 'complete' : 'in_progress'); });
 $('mrEvents').addEventListener('click', e => { const b = e.target.closest('[data-ev]'); if (!b) return; S.cur = +b.dataset.ev; S.sort = null; S.sel = null; S.open = null; S.cut = null; renderMeet(); });
 const EV = $('mrEvent');
 EV.addEventListener('change', e => {
@@ -886,6 +972,7 @@ EV.addEventListener('click', e => {
   if (t.id === 'mrDetCsv') { detDownload(E, detKeyOf(E), 'csv'); return; }
   if (t.id === 'mrCsv') { const M = matrix(E, false); window.USADX.csv(S.meet.name + ' ' + E.title, M[0], M.slice(1)); return; }
   const d = S.open && E.divers.find(x => x.id === S.open);
+  if (d && t.closest('[data-sp]')) { openSync({ event: E.id, diver: d.id.split('+')[0] }); return; }
   if (d && t.closest('[data-cit]')) { setCitizenship(d, t.closest('[data-cit]').dataset.cit); return; }
   if (d && t.closest('[data-corr]')) {
     askReason('Count this result', `${d.name}, ${E.title}, ${d.last.label}. DiveMeets gave no place; this counts the result in lists such as the Trials list.`, async (w, y) => {
