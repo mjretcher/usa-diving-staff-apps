@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="../shared/design.css?v=202611082200" />
   <link rel="stylesheet" href="../shared/usad-overlays.css?v=202611082200" />
-  <link rel="stylesheet" href="styles.css?v=202612140500" />
+  <link rel="stylesheet" href="styles.css?v=202612141630" />
   <link rel="stylesheet" href="../shared/hp-shell.css?v=202611082200" />
 <script src="../shared/usad-update.js?v=202611221750" data-app="meet-results" data-build="dev"></script>
 </head>
@@ -49,6 +49,7 @@
 <div class="hp-ctxbar">
   <nav class="hp-tabs" id="mrViews" role="tablist" aria-label="Meet Results views">
     <button class="hp-tab active" data-view="meet" type="button">Meet results</button>
+    <button class="hp-tab" data-view="vol" type="button">Voluntary dives</button>
     <button class="hp-tab" data-view="enter" type="button">Add results</button>
   </nav>
   <span class="hp-ctx-grow"></span>
@@ -70,6 +71,7 @@
       <div id="mrEvent"></div>
     </div>
   </section>
+  <section id="vVol" class="mr-view mr-pad" hidden></section>
   <section id="vEnter" class="mr-view mr-pad" hidden></section>
 </main>
 </div>
@@ -82,6 +84,7 @@
 <script src="../shared/usad-toast.js?v=20260715"></script>
 <script src="../shared/usad-export.js?v=202612131900"></script>
 <script src="../shared/dm-pdf.js?v=202612140500"></script>
-<script src="main.js?v=202612140500"></script>
+<script src="main.js?v=202612141630"></script>
+<script src="mr-vol.js?v=202612141630"></script>
 </body>
 </html>
