@@ -453,6 +453,15 @@ function rowHtml(E, C, d, i, cut) {
   return tr + `<tr class="mr-det"><td colspan="${C.length}">${detailHtml(E, d)}</td></tr>`;
 }
 
+/* Voluntary dives at 45 or better carry their score band (see mr-vol.js for the rule). */
+function volFlag(E, x) {
+  const sc = num(x.score); if (sc == null || sc < 45) return '';
+  const vo = x.optional_voluntary || '';
+  if (!(vo === 'V' || (E.sync && !vo && num(x.dive_order) <= 2 && num(x.dd) === 2))) return '';
+  const b = Math.min(50, Math.floor(sc + 1e-9));
+  return ` <span class="mr-vband b${b}" title="Voluntary dive scoring ${b >= 50 ? '50 or more' : b + ' to ' + b + '.99'}">${b >= 50 ? '50+' : b + '+'}</span>`;
+}
+
 /* ---------- Diver detail: dives, citizenship, corrections ---------- */
 function detailHtml(E, d) {
   const st = S.status[d.id];
@@ -464,7 +473,7 @@ function detailHtml(E, d) {
       const hasJ = ds.some(x => x.judges_scores), hasV = ds.some(x => /^[VO]$/.test(x.optional_voluntary || '')) && (E.sync || ds.some(x => x.optional_voluntary === 'V'));
       const tot = ds.reduce((a, x) => a + (num(x.score) || 0), 0), ddSum = ds.reduce((a, x) => a + (num(x.dd) || 0), 0);
       return `<div class="mr-dives"><div class="mr-dives-h">${esc(rd.label)}</div><table><thead><tr><th>#</th><th class="t">Dive</th>${hasV ? '<th class="t" title="V = voluntary, O = optional">V/O</th>' : ''}<th class="t">Height</th><th>D.D.</th>${hasJ ? '<th class="t">Judges</th>' : ''}<th>Net</th><th>Dive score</th></tr></thead><tbody>${ds.map(x =>
-        `<tr><td>${esc(x.dive_order)}</td><td class="t">${esc(undouble(x.dive_number))}</td>${hasV ? `<td class="t">${esc(x.optional_voluntary || '')}</td>` : ''}<td class="t">${esc(undouble(x.height))}</td><td>${x.dd != null ? Number(x.dd).toFixed(1) : ''}</td>${hasJ ? `<td class="t mr-judges">${esc(judgesText(x.judges_scores))}</td>` : ''}<td>${f2(num(x.net_score))}</td><td>${f2(num(x.score))}</td></tr>`).join('')}
+        `<tr><td>${esc(x.dive_order)}</td><td class="t">${esc(undouble(x.dive_number))}</td>${hasV ? `<td class="t">${esc(x.optional_voluntary || '')}</td>` : ''}<td class="t">${esc(undouble(x.height))}</td><td>${x.dd != null ? Number(x.dd).toFixed(1) : ''}</td>${hasJ ? `<td class="t mr-judges">${esc(judgesText(x.judges_scores))}</td>` : ''}<td>${f2(num(x.net_score))}</td><td>${f2(num(x.score))}${volFlag(E, x)}</td></tr>`).join('')}
         <tr class="mr-dsum"><td></td><td class="t">Round</td>${hasV ? '<td></td>' : ''}<td></td><td>${ddSum.toFixed(1)}</td>${hasJ ? '<td></td>' : ''}<td></td><td>${f2(tot)}</td></tr></tbody></table></div>`;
     }).join('');
   const hand = S.meet.src === 'hand';
@@ -843,9 +852,12 @@ function renderEnter() {
 /* ================= Events & wiring ================= */
 function show(view) {
   document.querySelectorAll('#mrViews .hp-tab').forEach(b => b.classList.toggle('active', b.dataset.view === view));
-  for (const [v, id] of [['meet', 'vMeet'], ['enter', 'vEnter']]) $(id).hidden = v !== view;
+  for (const [v, id] of [['meet', 'vMeet'], ['vol', 'vVol'], ['enter', 'vEnter']]) $(id).hidden = v !== view;
   if (view === 'enter' && !$('vEnter').innerHTML) renderEnter();
+  if (view === 'vol' && window.MRVol) window.MRVol.open();
+  try { history.replaceState(null, '', view === 'vol' ? '#vol' : (view === 'meet' && S.meet ? '#m' + encodeURIComponent(S.meet.id) : location.pathname + location.search)); } catch (e) {}
 }
+window.__MR_open = (id) => { show('meet'); openMeet(id); window.scrollTo(0, 0); };
 $('mrViews').addEventListener('click', e => { const b = e.target.closest('[data-view]'); if (b) show(b.dataset.view); });
 $('mrSearch').addEventListener('input', e => { S.q = e.target.value; renderMeetList(); });
 $('mrYears').addEventListener('click', e => { const b = e.target.closest('[data-y]'); if (!b) return; S.year = b.dataset.y === 'all' ? 'all' : +b.dataset.y; renderYears(); renderMeetList(); });
@@ -914,6 +926,7 @@ function paint() {
 
 (async function boot() {
   try { await loadCatalog(); } catch (e) { $('mrMeetList').innerHTML = `<div class="mr-err">Could not read meets: ${esc(e.message)}</div>`; return; }
+  if (location.hash === '#vol') show('vol');
   const h = decodeURIComponent((location.hash || '').replace(/^#m/, ''));
   const start = (h && S.meets.find(m => m.id === h)) || S.meets.find(m => m.cat === 'USA Diving championships');
   if (start) openMeet(start.id);
