@@ -223,3 +223,16 @@ body.hp-app .mr-main { max-width: 1600px; }
 .mr-names { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
 .mr-names .ok { color: var(--brand-pool); font-weight: 600; }
 .mr-names .ask { color: var(--brand-blue); font-weight: 700; }
+
+/* ---------- Ask ---------- */
+.mr-ask { display: flex; flex-direction: column; gap: 14px; }
+.mr-ask-q { display: flex; gap: 8px; }
+.mr-ask-q .hp-input { flex: 1; font-size: 16px; padding: 10px 14px; }
+.mr-ask-ex { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; }
+.mr-ask-f { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.mr-ask-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.mr-ask-row > span { width: 52px; font: 700 11px/1 var(--font-ui); text-transform: uppercase; letter-spacing: .06em; color: var(--ink-2, #5a6275); }
+.mr-ask-meet { max-width: 420px; }
+.mr-ask-a { border-left: 4px solid var(--brand-pool); padding: 10px 14px; background: rgba(143,195,234,.12); border-radius: var(--radius); }
+.mr-ask-h { font: 700 12px/1.3 var(--font-ui); text-transform: uppercase; letter-spacing: .05em; color: var(--brand-blue); margin-bottom: 4px; }
+.mr-ask-ans { font-size: 17px; line-height: 1.4; }

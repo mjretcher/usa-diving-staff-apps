@@ -934,13 +934,15 @@ function renderEnter() {
 /* ================= Events & wiring ================= */
 function show(view) {
   document.querySelectorAll('#mrViews .hp-tab').forEach(b => b.classList.toggle('active', b.dataset.view === view));
-  for (const [v, id] of [['meet', 'vMeet'], ['vol', 'vVol'], ['enter', 'vEnter']]) $(id).hidden = v !== view;
+  for (const [v, id] of [['meet', 'vMeet'], ['ask', 'vAsk'], ['vol', 'vVol'], ['enter', 'vEnter']]) $(id).hidden = v !== view;
+  if (view === 'ask' && window.MRAsk) window.MRAsk.open();
   if (view === 'enter' && !$('vEnter').innerHTML) renderEnter();
   if (view === 'enter' && window.MRPartners && $('spAllList')) window.MRPartners.open($('spAllList'));
   if (view === 'vol' && window.MRVol) window.MRVol.open();
-  try { history.replaceState(null, '', view === 'vol' ? '#vol' : (view === 'meet' && S.meet ? '#m' + encodeURIComponent(S.meet.id) : location.pathname + location.search)); } catch (e) {}
+  try { history.replaceState(null, '', view === 'vol' ? '#vol' : view === 'ask' ? '#ask' : (view === 'meet' && S.meet ? '#m' + encodeURIComponent(S.meet.id) : location.pathname + location.search)); } catch (e) {}
 }
 window.__MR_ask = (t, h, cb) => askReason(t, h, cb);
+window.__MR_inProgress = (m) => inProgress(m);
 window.__MR_refresh = () => { if (S.meet && S.meet.src !== 'hand') openMeet(S.meet.id); };
 window.__MR_open = (id) => { show('meet'); openMeet(id); window.scrollTo(0, 0); };
 $('mrViews').addEventListener('click', e => { const b = e.target.closest('[data-view]'); if (b) show(b.dataset.view); });
@@ -1013,10 +1015,12 @@ function paint() {
 
 (async function boot() {
   try { await loadCatalog(); } catch (e) { $('mrMeetList').innerHTML = `<div class="mr-err">Could not read meets: ${esc(e.message)}</div>`; return; }
-  if (location.hash === '#vol') show('vol');
-  const h = decodeURIComponent((location.hash || '').replace(/^#m/, ''));
+  const hash = location.hash;
+  if (hash === '#vol') show('vol');
+  const h = decodeURIComponent((hash || '').replace(/^#m/, ''));
   const start = (h && S.meets.find(m => m.id === h)) || S.meets.find(m => m.cat === 'USA Diving championships');
-  if (start) openMeet(start.id);
+  if (start) await openMeet(start.id);
+  if (hash === '#ask') show('ask'); // after the meet is open: Ask starts on it
 })();
 
 window.__MR = { S, buildEvents, carryOver, category };
