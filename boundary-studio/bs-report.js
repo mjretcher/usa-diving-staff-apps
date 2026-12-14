@@ -21,7 +21,7 @@ const KEY = 'usad.bs.report';
 const DEFAULTS = {page: 'areas', level: 0, layout: 'summary', counts: ['comp', 'coaches', 'clubs'],
                   age: false, gender: false, boards: false, maps: true, clubNames: false, share: false,
                   routes: true, athletes: true, eachMeet: false, even: false, change: false, cmp26: false, cmp25: false,
-                  area: null, choiceStage: 'Regionals', choiceYear: null, choiceStages: null, choiceSeasons: null, cAge: true, cGender: true, cAreas: true, cFlows: true};
+                  mapFill: 'shaded', area: null, choiceStage: 'Regionals', choiceYear: null, choiceStages: null, choiceSeasons: null, cAge: true, cGender: true, cAreas: true, cFlows: true};
 let ST = null;
 function state(){
   if (ST) return ST;
@@ -74,6 +74,60 @@ function badge(name, i){
   return ini || String(i + 1);
 }
 
+/* Which counties touch which: two counties that share an edge of their outline
+   (the outlines come from one projection, so shared edges match point for
+   point). Worked out once for the map data. */
+let TOPO = null;
+function countyTopo(geo){
+  if (TOPO && TOPO.geo === geo) return TOPO;
+  const own = new Map(), pts = [];
+  geo.counties.forEach((c, i) => {
+    const P = []; let sx = 0, sy = 0;
+    (String(c.d).match(/M[^M]*/g) || []).forEach(sub => {
+      const q = sub.match(/-?[\d.]+,-?[\d.]+/g) || [];
+      q.forEach(t => { const [x, y] = t.split(','); sx += +x; sy += +y; P.push(1); });
+      for (let j = 0; j < q.length; j++){
+        const a = q[j], b = q[(j + 1) % q.length]; if (a === b) continue;
+        const k = a < b ? a + ' ' + b : b + ' ' + a;
+        const o = own.get(k); if (!o) own.set(k, [i]); else if (o.length < 3 && o[0] !== i) o.push(i);
+      }
+    });
+    pts.push(P.length ? [sx / P.length, sy / P.length] : [0, 0]);
+  });
+  const pairs = [], seg = [], nb = geo.counties.map(() => new Set());
+  own.forEach((o, k) => { if (o.length !== 2) return;
+    const [a, b] = k.split(' ');
+    pairs.push(o); seg.push('M' + a + 'L' + b); nb[o[0]].add(o[1]); nb[o[1]].add(o[0]); });
+  TOPO = {geo, pairs, seg, nb: nb.map(s => [...s]), pts};
+  return TOPO;
+}
+/* A county in no area takes the area most of its neighbours are in, growing
+   in from the edges a ring at a time. Neighbours in the same state come first,
+   so a state split between areas is filled from its own side; a state with no
+   placed county at all is filled from across its border. A county with no
+   placed neighbour (an island) takes the nearest placed county's area, again
+   in its own state first. */
+function fillGaps(T, g, st){
+  const out = g.slice();
+  if (!out.some(x => x >= 0)) return out;
+  const grow = same => { for (let round = 0; round < 400; round++){
+      const next = out.slice(); let changed = false;
+      out.forEach((x, i) => { if (x >= 0) return;
+        const tally = new Map(); T.nb[i].forEach(j => { if (out[j] >= 0 && (!same || st[j] === st[i])) tally.set(out[j], (tally.get(out[j]) || 0) + 1); });
+        let best = -1, bn = 0; tally.forEach((v, k) => { if (v > bn){ bn = v; best = k; } });
+        if (best >= 0){ next[i] = best; changed = true; } });
+      for (let i = 0; i < out.length; i++) out[i] = next[i];
+      if (!changed) return; } };
+  const nearest = same => { const placed = []; out.forEach((x, i) => { if (x >= 0) placed.push(i); });
+    out.forEach((x, i) => { if (x >= 0) return;
+      let bd = Infinity, best = -1; const [px, py] = T.pts[i];
+      placed.forEach(j => { if (same && st[j] !== st[i]) return;
+        const d = (T.pts[j][0] - px) ** 2 + (T.pts[j][1] - py) ** 2; if (d < bd){ bd = d; best = out[j]; } });
+      out[i] = best; }); };
+  grow(true); nearest(true); grow(false); nearest(false);
+  return out;
+}
+
 /* Everything the page shows, for one level. */
 function build(L){
   const api = B(), geo = api.geo(), y = api.year(), assign = api.assign(), regions = api.regions();
@@ -88,13 +142,30 @@ function build(L){
   const un = [];
   const areaOf = f => { const ri = assign[f]; const gi = (ri != null && ri >= 0 && ri < regions.length) ? of[ri] : null;
                         return (gi == null || gi < 0 || gi >= n) ? null : areas[gi]; };
-  for (const c of geo.counties){
+  // "All counties": every county is drawn at full colour, and a county left out
+  // of every area takes the area around it (drawing only; counts are unchanged).
+  const allFill = state().mapFill === 'all';
+  const topo = allFill ? countyTopo(geo) : null;
+  const gOf = geo.counties.map(c => { const A = areaOf(c.f); return A ? A.gi : -1; });
+  const shown = allFill ? fillGaps(topo, gOf, geo.counties.map(c => c.st)) : gOf;
+  let filled = 0;
+  geo.counties.forEach((c, i) => {
     const A = areaOf(c.f);
-    if (!A){ un.push(c.d); continue; }
+    if (allFill && shown[i] >= 0){ areas[shown[i]].solid.push(c.d); if (!A) filled++; }
+    if (!A){ if (!allFill || shown[i] < 0) un.push(c.d); return; }
     A.counties++;
-    (light(c.f) ? A.pale : A.solid).push(c.d);
+    if (!allFill) (light(c.f) ? A.pale : A.solid).push(c.d);
     const p = /M\s*(-?[\d.]+)[ ,](-?[\d.]+)/.exec(c.d);     // a county's first point is close enough for a label
     if (p) A.lp.push([+p[1], +p[2], /^(02|15)/.test(String(c.f).padStart(5, '0'))]);
+  });
+  // Bold lines where one area meets another: the county edges whose two sides
+  // are drawn in different areas.
+  let edges = '';
+  if (allFill){
+    const out = [];
+    topo.pairs.forEach((pr, k) => { const a = shown[pr[0]], b = shown[pr[1]];
+      if (a !== b && (a >= 0 || b >= 0)) out.push(topo.seg[k]); });
+    edges = out.join('');
   }
   // The number sits on the area's main body: Alaska and Hawaii are drawn in the
   // corner of the map, so counting them dragged a western area's number out
@@ -143,15 +214,16 @@ function build(L){
   };
   const total = k => k === 'clubs' ? allClubs.size : sum(areas.map(A => value(A, k)));
   const label = k => { const C = COUNTS.find(x => x.k === k); return (!typed && C.other) ? C.other : C.label; };
-  return {L, TG, n, areas, un, typed, cath, cells, value, total, label, base, was,
+  return {L, TG, n, areas, un, allFill, filled, edges, typed, cath, cells, value, total, label, base, was,
           clubName: i => { const c = clubNames[i]; return typeof c === 'string' ? c : (c && (c.n || c.name)) || ''; }};
 }
 
 /* ---------- map ---------- */
 function mapSvg(D){
   const geo = B().geo();
+  const sw = D.allFill ? ' stroke-opacity="0.7" stroke-width="0.3"' : ' stroke-opacity="0.5" stroke-width="0.2"';
   const one = (parts, color, op) => parts.length
-    ? `<path d="${parts.join('')}" fill="${color}"${op} stroke="#fff" stroke-opacity="0.5" stroke-width="0.2"/>` : '';
+    ? `<path d="${parts.join('')}" fill="${color}"${op} stroke="#fff"${sw}/>` : '';
   const body = D.areas.map(A => one(A.pale, A.color, ' fill-opacity="0.6"') + one(A.solid, A.color, '')).join('')
     + (D.un.length ? `<path d="${D.un.join('')}" fill="#e2e8f2" stroke="#fff" stroke-opacity="0.5" stroke-width="0.2"/>` : '');
   const labels = D.areas.map(A => {
@@ -162,7 +234,8 @@ function mapSvg(D){
   }).join('');
   return `<svg class="bsr-map" viewBox="${esc(geo.viewBox || '0 0 975 610')}" role="img" aria-label="Map of ${esc(B().tierName(D.L))}">
     ${body}<path d="${geo.stateMesh}" fill="none" stroke="#fff" stroke-opacity="0.85" stroke-width="0.6"/>
-    <path d="${geo.nationMesh}" fill="none" stroke="#94a3b8" stroke-width="0.7"/>${labels}</svg>`;
+    ${D.allFill && D.edges ? `<path d="${D.edges}" fill="none" stroke="#0b1240" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>` : ''}
+    <path d="${geo.nationMesh}" fill="none" stroke="${D.allFill ? '#0b1240' : '#94a3b8'}" stroke-width="${D.allFill ? 0.9 : 0.7}"/>${labels}</svg>`;
 }
 function miniSvg(A){
   const one = (parts, op) => parts.length ? `<path d="${parts.join('')}" fill="${A.color}"${op} stroke="#fff" stroke-width="0.4"/>` : '';
@@ -381,6 +454,7 @@ function stripHtml(S, levels, typed, hasBase){
       <span class="bsr-lbl">Show</span>${seg('data-bsr-page', pages, cur)}
       ${['choice', 'foreign', 'hp'].includes(S.page) ? '' : `<span class="bsr-lbl">Season</span><select class="bsr-sel" id="bsrYear">${years.map(y => `<option value="${y}" ${y === api.year() ? 'selected' : ''}>${esc(api.yearLabel(y))}</option>`).join('')}</select>`}
       <span class="bsr-lbl">Layout</span>${seg('data-bsr-layout', [['summary', 'Summary'], ['grid', 'Grid'], ['table', 'Table']], S.layout)}
+      ${S.page === 'areas' || S.page === 'structure' ? `<span class="bsr-lbl" title="Shaded: counties drawn as on the Map tab, lighter where there is no club or member. All counties: every county in full colour, with a dark line around each region or zone.">Map</span>${seg('data-bsr-mapfill', [['shaded', 'Shaded'], ['all', 'All counties']], S.mapFill === 'all' ? 'all' : 'shaded')}` : ''}
       <span class="bsr-grow"></span>
       <button class="bsr-btn${LIVE && !LIVE.closed ? ' on' : ''}" id="bsrLive" title="Opens this report in its own window for the big screen. It redraws by itself as you change the map, on any tab.">Live screen</button>
       <button class="bsr-btn" id="bsrFile" title="One file with this page only, to send or post. It opens in any browser and holds nothing else.">Save as a file</button>
@@ -423,7 +497,9 @@ function areasHtml(S, levels, D, sectionOnly){
     ? `<span class="bsr-key"><i style="background:${GCOL.b}"></i>Boys<i style="background:${GCOL.g}"></i>Girls<i style="background:${GCOL.u}"></i>Not known</span>` : '';
   const notes = ['Members are counted in the county of their home ZIP code.',
                  'A club is counted in every area where it has members.',
-                 'Lighter counties on the map have no ' + ((api.countyLightBasis && api.countyLightBasis() === 'clubs') ? 'club' : 'members') + '.']
+                 D.allFill ? 'Every county is drawn; dark lines mark where one ' + one(api.tierName(D.L)) + ' meets another.'
+                   + (D.filled ? ' Counties not placed in any ' + one(api.tierName(D.L)) + ' are shown in the one around them.' : '')
+                 : 'Lighter counties on the map have no ' + ((api.countyLightBasis && api.countyLightBasis() === 'clubs') ? 'club' : 'members') + '.']
     .concat(D.typed ? [] : ['Counts by exact membership type are kept for 2026 only.']);
   // On paper the club lists come out of the cards and run full width after them.
   const clubSec = (S.clubNames && S.layout !== 'table') ? `<section class="bsr-clubsec"><h2 class="bsr-h2">Clubs with members in each ${esc(one(api.tierName(S.level)))}</h2>${D.areas.map(A => {
@@ -990,6 +1066,7 @@ function wire(root){
     again();
   }));
   root.querySelectorAll('[data-bsr-layout]').forEach(b => b.addEventListener('click', () => { S.layout = b.dataset.bsrLayout; again(); }));
+  root.querySelectorAll('[data-bsr-mapfill]').forEach(b => b.addEventListener('click', () => { S.mapFill = b.dataset.bsrMapfill; again(); }));
   root.querySelectorAll('[data-bsr-count]').forEach(b => b.addEventListener('click', () => {
     const k = b.dataset.bsrCount, i = S.counts.indexOf(k);
     if (i >= 0) S.counts.splice(i, 1); else S.counts.push(k);
