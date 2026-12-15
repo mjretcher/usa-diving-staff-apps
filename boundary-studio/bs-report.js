@@ -21,7 +21,7 @@ const KEY = 'usad.bs.report';
 const DEFAULTS = {page: 'areas', level: 0, layout: 'summary', counts: ['comp', 'coaches', 'clubs'],
                   age: false, gender: false, boards: false, maps: true, clubNames: false, share: false,
                   routes: true, athletes: true, eachMeet: false, even: false, change: false, cmp26: false, cmp25: false,
-                  mapFill: 'shaded', area: null, choiceStage: 'Regionals', choiceYear: null, choiceStages: null, choiceSeasons: null, cAge: true, cGender: true, cAreas: true, cFlows: true};
+                  mapFill: 'shaded', clubBasis: 'home', area: null, choiceStage: 'Regionals', choiceYear: null, choiceStages: null, choiceSeasons: null, cAge: true, cGender: true, cAreas: true, cFlows: true};
 let ST = null;
 function state(){
   if (ST) return ST;
@@ -43,7 +43,7 @@ const SUMMARY = {counts: ['comp', 'coaches', 'clubs', 'members'], share: true, a
    count, each "% of all", each age row and each event-entry group and board
    on or off). Kept as S.inc; anything not saved yet is included as before. */
 const SUMINC = {counts: ['comp', 'coaches', 'clubs', 'members'], pct: ['comp', 'coaches', 'members', 'ath', 'intro', 'ccoach', 'off'],
-                ages: ['D', 'C', 'B', 'A', '19+'], ageG: true, groups: ['D', 'C', 'B', 'A'], boards: ['1', '3', 'P'], entG: true, maps: true};
+                ages: ['D', 'C', 'B', 'A', '19+'], ageG: true, groups: ['D', 'C', 'B', 'A'], boards: ['1', '3', 'P'], entG: true, maps: true, clubNames: false};
 function sumInc(S){
   const o = Object.assign({}, SUMINC, (S.inc && typeof S.inc === 'object') ? S.inc : {});
   ['counts', 'pct', 'ages', 'groups', 'boards'].forEach(k => { if (!Array.isArray(o[k])) o[k] = SUMINC[k].slice(); });
@@ -52,7 +52,7 @@ function sumInc(S){
 function view(S){
   if (S.layout !== 'summary') return S;
   const I = sumInc(S);
-  const over = {sumInc: I, counts: I.counts, maps: I.maps, age: I.ages.length > 0, boards: I.groups.length > 0 && I.boards.length > 0};
+  const over = {sumInc: I, counts: I.counts, maps: I.maps, clubNames: !!I.clubNames, age: I.ages.length > 0, boards: I.groups.length > 0 && I.boards.length > 0};
   return new Proxy(S, {get: (t, k) => Object.prototype.hasOwnProperty.call(over, k) ? over[k]
     : Object.prototype.hasOwnProperty.call(SUMMARY, k) ? SUMMARY[k] : t[k]});
 }
@@ -141,6 +141,23 @@ function fillGaps(T, g, st){
   return out;
 }
 
+/* The Webpoint club roster (clubs-roster.json, the club's own address) and
+   ZIP -> county (clubs-zip.json, the same file the Map tab and Clubs tab use).
+   Mike, 2026-12-15: a region's clubs are the clubs whose own address is in it,
+   not every club that has a member living there. Loaded once; the page redraws
+   when it arrives. */
+let ROSTER = null, ROSTER_BUSY = false, LAST = null;
+const clubKey = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+function roster(){
+  if (ROSTER || ROSTER_BUSY) return ROSTER;
+  ROSTER_BUSY = true;
+  Promise.all([fetch('clubs-roster.json', {cache: 'no-cache'}).then(r => r.json()), fetch('clubs-zip.json').then(r => r.json())])
+    .then(([ro, zz]) => { ROSTER = {clubs: (ro && ro.clubs) || [], exported: (ro && ro.exported) || '', zips: (zz && zz.zips) || {}}; })
+    .catch(e => { console.error('[report] club roster', e); ROSTER = {clubs: [], exported: '', zips: {}, failed: true}; })
+    .then(() => { ROSTER_BUSY = false; if (LAST && LAST.root.isConnected) LAST.again(); });
+  return null;
+}
+
 /* Everything the page shows, for one level. */
 function build(L){
   const api = B(), geo = api.geo(), y = api.year(), assign = api.assign(), regions = api.regions();
@@ -203,6 +220,33 @@ function build(L){
     const ag = age[fips] && age[fips][y];
     if (ag) for (let j = 0; j < 5; j++) A.ages[j] += (ag[j] || 0);
   }
+  // Clubs by their own address ZIP. A club whose county is in no area on this
+  // map goes with the area around it (the same rule as "All counties").
+  const clubNames = geo.clubs || [];
+  const clubName = i => { const c = clubNames[i]; return typeof c === 'string' ? c : (c && (c.n || c.name)) || ''; };
+  const R = roster(), home = !!(R && !R.failed) && state().clubBasis !== 'members';
+  const clubs = {home, exported: R ? R.exported : '', noAddr: [], offRoster: [], outside: [], nearby: []};
+  areas.forEach(A => { A.home = []; });
+  if (home){
+    const idx = {}; geo.counties.forEach((c, i) => { idx[c.f] = i; });
+    let fill = allFill ? shown : null;
+    const seen = new Set();
+    R.clubs.forEach(c => {
+      seen.add(clubKey(c.name));
+      const z = R.zips[c.zip], i = z ? idx[z[3]] : undefined;
+      if (i == null){ clubs.noAddr.push(c.name + (c.zip ? ` (ZIP ${c.zip}, ${c.state || '?'})` : ' (no ZIP)')); return; }
+      let gi = gOf[i];
+      if (gi < 0){
+        if (!fill) fill = fillGaps(countyTopo(geo), gOf, geo.counties.map(x => x.st));
+        gi = fill[i]; if (gi >= 0) clubs.nearby.push(c.name);
+      }
+      if (gi >= 0) areas[gi].home.push(c.name); else clubs.outside.push(c.name);
+    });
+    const used = new Set();
+    for (const st of Object.values(geo.stats)){ const v = st[y]; if (v && v.cl) v.cl.forEach(i => used.add(i)); }
+    used.forEach(i => { const nm = clubName(i); if (nm && !seen.has(clubKey(nm))) clubs.offRoster.push(nm); });
+    ['noAddr', 'offRoster', 'outside', 'nearby'].forEach(k => clubs[k].sort((a, b) => a.localeCompare(b)));
+  }
   const typed = api.memberTypesAt ? api.memberTypesAt(L) : null;
   const cath  = api.compAthAt ? api.compAthAt(L) : null;
   let cells = null;
@@ -214,21 +258,21 @@ function build(L){
     if (base.rows.length === n) return base.rows[A.gi];
     const i = base.names.indexOf(A.name); return i >= 0 ? base.rows[i] : null; };
   const was = (A, k) => { const b = baseRow(A); if (!b) return null;
-    return k === 'comp' ? (typed ? b.t_comp : b.athletes) : k === 'coaches' ? b.coaches : k === 'clubs' ? b.clubs : k === 'members' ? b.members : null; };
-  const clubNames = geo.clubs || [];
+    return k === 'comp' ? (typed ? b.t_comp : b.athletes) : k === 'coaches' ? b.coaches : k === 'clubs' ? (home ? null : b.clubs) : k === 'members' ? b.members : null; };
   const allClubs = new Set(); areas.forEach(A => A.cl.forEach(i => allClubs.add(i)));
   const value = (A, k) => {
     const C = COUNTS.find(x => x.k === k);
     if (k === 'coaches') return A.c;
-    if (k === 'clubs') return A.cl.size;
+    if (k === 'clubs') return home ? A.home.length : A.cl.size;
     if (k === 'members') return A.m;
     if (typed) return typed[A.gi][C.t];
     return k === 'comp' ? A.a : null;
   };
-  const total = k => k === 'clubs' ? allClubs.size : sum(areas.map(A => value(A, k)));
-  const label = k => { const C = COUNTS.find(x => x.k === k); return (!typed && C.other) ? C.other : C.label; };
-  return {L, TG, n, areas, un, allFill, filled, edges, typed, cath, cells, value, total, label, base, was,
-          clubName: i => { const c = clubNames[i]; return typeof c === 'string' ? c : (c && (c.n || c.name)) || ''; }};
+  const total = k => k === 'clubs' ? (home ? sum(areas.map(A => A.home.length)) : allClubs.size) : sum(areas.map(A => value(A, k)));
+  const label = k => { const C = COUNTS.find(x => x.k === k);
+    if (k === 'clubs' && !home) return 'Clubs with members here';
+    return (!typed && C.other) ? C.other : C.label; };
+  return {L, TG, n, areas, un, allFill, filled, edges, typed, cath, cells, value, total, label, base, was, clubs, clubName};
 }
 
 /* ---------- map ---------- */
@@ -328,9 +372,25 @@ function boardBlock(D, A, S){
     ${rows.map(r => `<tr><td>${r.label}</td>${BOARDS.map(b => `<td>${fmt(cellSum(c, r.a, r.g, b.k))}</td>`).join('')}</tr>`).join('')}
     </tbody></table></div>`;
 }
+function clubList(D, A){
+  return (D.clubs.home ? A.home.slice() : [...A.cl].map(D.clubName).filter(Boolean)).sort((a, b) => a.localeCompare(b));
+}
 function clubBlock(D, A){
-  const names = [...A.cl].map(D.clubName).filter(Boolean).sort((a, b) => a.localeCompare(b));
-  return `<div class="bsr-blk"><h4>Clubs with members here</h4><p class="bsr-clubs">${names.map(esc).join(' &middot; ') || 'None'}</p></div>`;
+  return `<div class="bsr-blk"><h4>${D.clubs.home ? 'Clubs based here' : 'Clubs with members here'}</h4><p class="bsr-clubs">${clubList(D, A).map(esc).join(' &middot; ') || 'None'}</p></div>`;
+}
+/* Clubs that could not be put in an area by their own address. */
+function clubMissHtml(D){
+  const K = D.clubs; if (!K.home) return '';
+  const row = (h, list) => list.length ? `<div class="bsr-clubrow"><b>${esc(h)} (${fmt(list.length)})</b><p>${list.map(esc).join(' &middot; ')}</p></div>` : '';
+  const body = row('Not on the club roster', K.offRoster) + row('Roster ZIP not found', K.noAddr) + row('Outside every area', K.outside);
+  return body ? `<div class="bsr-clubmiss"><h4>Clubs not placed by their own ZIP <small>these have members this season but no usable club address${K.exported ? ` on the Webpoint club roster of ${esc(K.exported)}` : ''}</small></h4>${body}</div>` : '';
+}
+function clubNote(D){
+  const K = D.clubs;
+  if (!K.home) return 'A club is counted in every area where it has members.';
+  return 'Clubs are counted once, in the area of the county of their own address ZIP on the Webpoint club roster.'
+    + (K.nearby.length ? ` ${K.nearby.join(', ')}: county not in any area on this map, counted in the area around it.` : '')
+    + ((K.offRoster.length + K.noAddr.length) ? ` ${fmt(K.offRoster.length + K.noAddr.length)} club${K.offRoster.length + K.noAddr.length === 1 ? '' : 's'} with no usable roster address ${K.offRoster.length + K.noAddr.length === 1 ? 'is' : 'are'} not counted.` : '');
 }
 
 function shownCounts(D, S){ return COUNTS.filter(C => S.counts.includes(C.k) && !(C.only && !D.typed)); }
@@ -446,7 +506,7 @@ function incHtml(S, typed){
     <div class="bsr-row bsr-inc"><span class="bsr-lbl">Athletes by age</span>${AGE.map(g => box('ages:' + g.k, I.ages.includes(g.k), g.label)).join('')}${box('ageG', I.ageG, 'Boys / girls')}</div>
     <div class="bsr-row bsr-inc"><span class="bsr-lbl">Event entries</span>${['D', 'C', 'B', 'A'].map(a => box('groups:' + a, I.groups.includes(a), 'Group ' + a)).join('')}
       <span class="bsr-lbl gap">Boards</span>${BOARDS.map(b => box('boards:' + b.k, I.boards.includes(b.k), b.label)).join('')}${box('entG', I.entG, 'Boys / girls')}
-      <span class="bsr-lbl gap">Card</span>${box('maps', I.maps, 'Area map')}
+      <span class="bsr-lbl gap">Card</span>${box('maps', I.maps, 'Area map')}${box('clubNames', I.clubNames, 'Club names')}
       <button class="bsr-btn" data-bsr-incall="1">Include all</button></div>`;
 }
 
@@ -490,6 +550,7 @@ function stripHtml(S, levels, typed, hasBase){
       <span class="bsr-lbl">Show</span>${seg('data-bsr-page', pages, cur)}
       ${['choice', 'foreign', 'hp'].includes(S.page) ? '' : `<span class="bsr-lbl">Season</span><select class="bsr-sel" id="bsrYear">${years.map(y => `<option value="${y}" ${y === api.year() ? 'selected' : ''}>${esc(api.yearLabel(y))}</option>`).join('')}</select>`}
       <span class="bsr-lbl">Layout</span>${seg('data-bsr-layout', [['summary', 'Summary'], ['grid', 'Grid'], ['table', 'Table']], S.layout)}
+      ${S.page === 'areas' && !S.area ? `<span class="bsr-lbl" title="Club's own ZIP: each club counted once, in the area of its own address on the Webpoint club roster. Where members live: a club counted in every area where it has a member living.">Clubs by</span>${seg('data-bsr-clubbasis', [['home', "Club's own ZIP"], ['members', 'Where members live']], S.clubBasis === 'members' ? 'members' : 'home')}` : ''}
       ${S.page === 'areas' || S.page === 'structure' ? `<span class="bsr-lbl" title="Shaded: counties drawn as on the Map tab, lighter where there is no club or member. All counties: every county in full colour, with a dark line around each region or zone.">Map</span>${seg('data-bsr-mapfill', [['shaded', 'Shaded'], ['all', 'All counties']], S.mapFill === 'all' ? 'all' : 'shaded')}` : ''}
       <span class="bsr-grow"></span>
       <button class="bsr-btn${LIVE && !LIVE.closed ? ' on' : ''}" id="bsrLive" title="Opens this report in its own window for the big screen. It redraws by itself as you change the map, on any tab.">Live screen</button>
@@ -533,14 +594,14 @@ function areasHtml(S, levels, D, sectionOnly){
   const genderKey = (S.gender && D.cath && (S.age || S.layout !== 'table') && (!S.sumInc || S.sumInc.ageG || S.sumInc.entG))
     ? `<span class="bsr-key"><i style="background:${GCOL.b}"></i>Boys<i style="background:${GCOL.g}"></i>Girls<i style="background:${GCOL.u}"></i>Not known</span>` : '';
   const notes = ['Members are counted in the county of their home ZIP code.',
-                 'A club is counted in every area where it has members.',
+                 clubNote(D),
                  D.allFill ? 'Every county is drawn; dark lines mark where one ' + one(api.tierName(D.L)) + ' meets another.'
                    + (D.filled ? ' Counties not placed in any ' + one(api.tierName(D.L)) + ' are shown in the one around them.' : '')
                  : 'Lighter counties on the map have no ' + ((api.countyLightBasis && api.countyLightBasis() === 'clubs') ? 'club' : 'members') + '.']
     .concat(D.typed ? [] : ['Counts by exact membership type are kept for 2026 only.']);
   // On paper the club lists come out of the cards and run full width after them.
-  const clubSec = (S.clubNames && S.layout !== 'table') ? `<section class="bsr-clubsec"><h2 class="bsr-h2">Clubs with members in each ${esc(one(api.tierName(S.level)))}</h2>${D.areas.map(A => {
-      const names = [...A.cl].map(D.clubName).filter(Boolean).sort((a, b) => a.localeCompare(b));
+  const clubSec = (S.clubNames && S.layout !== 'table') ? `<section class="bsr-clubsec"><h2 class="bsr-h2">${D.clubs.home ? 'Clubs based in' : 'Clubs with members in'} each ${esc(one(api.tierName(S.level)))}</h2>${D.areas.map(A => {
+      const names = clubList(D, A);
       return `<div class="bsr-clubrow"><b><span class="bsr-badge sm" style="--c:${A.color}">${esc(A.badge)}</span>${esc(A.name)}</b><p>${names.map(esc).join(' &middot; ') || 'None'}</p></div>`; }).join('')}</section>` : '';
   const dense = S.layout !== 'table' && (S.age || S.gender || S.boards);
   const grid = S.layout === 'table' ? tableHtml(D, S) : `<div class="bsr-grid" style="--pc:${D.n <= 6 ? 3 : 4};--lc:${D.n <= 6 ? 3 : (D.n <= 8 ? 4 : 6)}">${D.areas.map(A => cardHtml(D, A, S, maxOf)).join('')}</div>`;
@@ -555,6 +616,7 @@ function areasHtml(S, levels, D, sectionOnly){
       <div class="bsr-cards">
       ${genderKey}
       ${grid}
+      ${S.clubNames && S.layout !== 'table' ? clubMissHtml(D) : ''}
       <p class="bsr-foot">${notes.join(' ')}</p>
       </div>
       </div>${clubSec}
@@ -588,7 +650,7 @@ function areaPage(D, A, meets){
           <p class="bsr-na" style="margin-top:8px">${fmt(A.counties)} counties, ${fmt(A.withMembers)} with members.</p></div></div>
     </div>
     <div class="bsr-wide" style="--c:${A.color}">${clubBlock(D, A)}</div>
-    <p class="bsr-foot">Members are counted in the county of their home ZIP code. A club is listed in every area where it has members.${D.typed ? '' : ' Counts by exact membership type are kept for 2026 only.'}</p>
+    <p class="bsr-foot">Members are counted in the county of their home ZIP code. ${clubNote(D)}${D.typed ? '' : ' Counts by exact membership type are kept for 2026 only.'}</p>
   </div>`;
 }
 
@@ -1113,6 +1175,8 @@ function wire(root){
   }));
   root.querySelectorAll('[data-bsr-incall]').forEach(b => b.addEventListener('click', () => {
     S.inc = Object.assign({}, SUMINC, {counts: COUNTS.map(C => C.k), pct: COUNTS.filter(C => C.k !== 'clubs').map(C => C.k)}); again(); }));
+  LAST = {root, again};
+  root.querySelectorAll('[data-bsr-clubbasis]').forEach(b => b.addEventListener('click', () => { S.clubBasis = b.dataset.bsrClubbasis; again(); }));
   root.querySelectorAll('[data-bsr-mapfill]').forEach(b => b.addEventListener('click', () => { S.mapFill = b.dataset.bsrMapfill; again(); }));
   root.querySelectorAll('[data-bsr-count]').forEach(b => b.addEventListener('click', () => {
     const k = b.dataset.bsrCount, i = S.counts.indexOf(k);
@@ -1447,6 +1511,11 @@ const CSS = `
     overflow:visible !important;position:static !important;transform:none !important;background:#fff !important;box-shadow:none !important}
 }
 .bsr-clubsec{display:none}
+.bsr-clubmiss{margin:14px 0 4px;padding:10px 12px;border:1px solid #e2e8f2;border-radius:8px;background:#fafbfd}
+.bsr-clubmiss h4{margin:0 0 6px;font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:#4b5568}
+.bsr-clubmiss h4 small{text-transform:none;letter-spacing:0;font-weight:400;margin-left:6px}
+.bsr-clubmiss .bsr-clubrow{display:grid;grid-template-columns:190px 1fr;gap:10px;padding:4px 0;border-top:1px solid #e2e8f2}
+.bsr-clubmiss .bsr-clubrow p{margin:0;font-size:13px;line-height:1.45}
 .bsr-t .s{display:none}
 `;
 /* The page as it goes on paper: letter, .45in margins, 7.6in of width. Written
@@ -1527,6 +1596,9 @@ P .bsr-page.split .bsr-clubsec .bsr-h2,P .bsr.land .bsr-clubsec .bsr-h2{margin-t
 P .bsr-clubrow{display:grid;grid-template-columns:104px 1fr;gap:10px;align-items:start;padding:4px 0;border-top:1px solid #e2e8f2;break-inside:avoid}
 P .bsr-clubrow b{font-size:11px;color:#171f69;white-space:nowrap}
 P .bsr-clubrow p{margin:0;font-size:9.5px;line-height:1.4;color:#1c2540}
+P .bsr-clubmiss{padding:6px 8px;break-inside:avoid}
+P .bsr-clubmiss .bsr-clubrow{grid-template-columns:150px 1fr}
+P .bsr-clubmiss .bsr-clubrow b{white-space:normal}
 P .bsr-foot{font-size:9.5px;margin-top:10px;padding-top:6px;break-inside:avoid}
 P .bsr-tablewrap{overflow:visible;break-inside:avoid}
 P .bsr-tcap{font-size:9.5px;margin:10px 0 0;break-after:avoid}
