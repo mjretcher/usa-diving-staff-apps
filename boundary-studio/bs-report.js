@@ -151,8 +151,19 @@ const clubKey = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 function roster(){
   if (ROSTER || ROSTER_BUSY) return ROSTER;
   ROSTER_BUSY = true;
-  Promise.all([fetch('clubs-roster.json', {cache: 'no-cache'}).then(r => r.json()), fetch('clubs-zip.json').then(r => r.json())])
-    .then(([ro, zz]) => { ROSTER = {clubs: (ro && ro.clubs) || [], exported: (ro && ro.exported) || '', zips: (zz && zz.zips) || {}}; })
+  // Coach ZIPs per club (Mike, 2026-12-15): a club with no usable roster
+  // address is placed where its coaches live. Not fatal if Neon is away.
+  const coachQ = (window.NEON && window.NEON.query) ? window.NEON.query(
+    `SELECT membership_year::int AS y, coalesce(trim(club),'') AS club, left(coalesce(zip5,''),5) AS z, count(DISTINCT member_id)::int AS n
+       FROM membership.members
+      WHERE membership_type IN ('Competition Coach','Coach','Lifetime Coach') AND coalesce(trim(club),'') <> ''
+      GROUP BY 1,2,3`).then(r => r.rows).catch(e => { console.error('[report] coach ZIPs', e); return []; }) : Promise.resolve([]);
+  Promise.all([fetch('clubs-roster.json', {cache: 'no-cache'}).then(r => r.json()), fetch('clubs-zip.json').then(r => r.json()), coachQ])
+    .then(([ro, zz, co]) => {
+      const coach = {};                 // club key -> year -> zip -> coaches
+      (co || []).forEach(r => { const k = clubKey(r.club), y = +r.y; if (!k || !/^\d{5}$/.test(r.z)) return;
+        const c = (coach[k] = coach[k] || {}), Y = (c[y] = c[y] || {}); Y[r.z] = (Y[r.z] || 0) + (+r.n); });
+      ROSTER = {clubs: (ro && ro.clubs) || [], exported: (ro && ro.exported) || '', zips: (zz && zz.zips) || {}, coach}; })
     .catch(e => { console.error('[report] club roster', e); ROSTER = {clubs: [], exported: '', zips: {}, failed: true}; })
     .then(() => { ROSTER_BUSY = false; if (LAST && LAST.root.isConnected) LAST.again(); });
   return null;
@@ -225,27 +236,38 @@ function build(L){
   const clubNames = geo.clubs || [];
   const clubName = i => { const c = clubNames[i]; return typeof c === 'string' ? c : (c && (c.n || c.name)) || ''; };
   const R = roster(), home = !!(R && !R.failed) && state().clubBasis !== 'members';
-  const clubs = {home, exported: R ? R.exported : '', noAddr: [], offRoster: [], outside: [], nearby: []};
+  const clubs = {home, exported: R ? R.exported : '', noAddr: [], offRoster: [], outside: [], nearby: [], byCoach: []};
   areas.forEach(A => { A.home = []; });
   if (home){
     const idx = {}; geo.counties.forEach((c, i) => { idx[c.f] = i; });
     let fill = allFill ? shown : null;
     const seen = new Set();
-    R.clubs.forEach(c => {
-      seen.add(clubKey(c.name));
-      const z = R.zips[c.zip], i = z ? idx[z[3]] : undefined;
-      if (i == null){ clubs.noAddr.push(c.name + (c.zip ? ` (ZIP ${c.zip}, ${c.state || '?'})` : ' (no ZIP)')); return; }
+    // The ZIP where most of a club's coaches live: the season on screen, else the latest season with coaches.
+    const yr = +('20' + String(y).replace(/\D/g, '').slice(-2));
+    const coachZip = name => { const c = R.coach && R.coach[clubKey(name)]; if (!c) return null;
+      const ys = Object.keys(c).map(Number).sort((a, b) => b - a), use = c[yr] ? yr : ys.find(v => v <= yr) || ys[0];
+      let best = null, bn = 0; Object.entries(c[use] || {}).sort((a, b) => a[0].localeCompare(b[0])).forEach(([z, n]) => { if (R.zips[z] && idx[R.zips[z][3]] != null && n > bn){ bn = n; best = z; } });
+      return best; };
+    const place = (name, zip) => {
+      const z = R.zips[zip], i = z ? idx[z[3]] : undefined;
+      if (i == null) return false;
       let gi = gOf[i];
       if (gi < 0){
         if (!fill) fill = fillGaps(countyTopo(geo), gOf, geo.counties.map(x => x.st));
-        gi = fill[i]; if (gi >= 0) clubs.nearby.push(c.name);
+        gi = fill[i]; if (gi >= 0) clubs.nearby.push(name);
       }
-      if (gi >= 0) areas[gi].home.push(c.name); else clubs.outside.push(c.name);
+      if (gi >= 0) areas[gi].home.push(name); else clubs.outside.push(name);
+      return true; };
+    const byCoach = name => { const z = coachZip(name); if (z && place(name, z)){ clubs.byCoach.push(name); return true; } return false; };
+    R.clubs.forEach(c => {
+      seen.add(clubKey(c.name));
+      if (place(c.name, c.zip) || byCoach(c.name)) return;
+      clubs.noAddr.push(c.name + (c.zip ? ` (ZIP ${c.zip}, ${c.state || '?'})` : ' (no ZIP)'));
     });
     const used = new Set();
     for (const st of Object.values(geo.stats)){ const v = st[y]; if (v && v.cl) v.cl.forEach(i => used.add(i)); }
-    used.forEach(i => { const nm = clubName(i); if (nm && !seen.has(clubKey(nm))) clubs.offRoster.push(nm); });
-    ['noAddr', 'offRoster', 'outside', 'nearby'].forEach(k => clubs[k].sort((a, b) => a.localeCompare(b)));
+    used.forEach(i => { const nm = clubName(i); if (nm && !seen.has(clubKey(nm)) && !byCoach(nm)) clubs.offRoster.push(nm); });
+    ['noAddr', 'offRoster', 'outside', 'nearby', 'byCoach'].forEach(k => clubs[k].sort((a, b) => a.localeCompare(b)));
   }
   const typed = api.memberTypesAt ? api.memberTypesAt(L) : null;
   const cath  = api.compAthAt ? api.compAthAt(L) : null;
@@ -373,7 +395,9 @@ function boardBlock(D, A, S){
     </tbody></table></div>`;
 }
 function clubList(D, A){
-  return (D.clubs.home ? A.home.slice() : [...A.cl].map(D.clubName).filter(Boolean)).sort((a, b) => a.localeCompare(b));
+  if (!D.clubs.home) return [...A.cl].map(D.clubName).filter(Boolean).sort((a, b) => a.localeCompare(b));
+  const bc = new Set(D.clubs.byCoach);
+  return A.home.slice().sort((a, b) => a.localeCompare(b)).map(n => bc.has(n) ? n + '*' : n);
 }
 function clubBlock(D, A){
   return `<div class="bsr-blk"><h4>${D.clubs.home ? 'Clubs based here' : 'Clubs with members here'}</h4><p class="bsr-clubs">${clubList(D, A).map(esc).join(' &middot; ') || 'None'}</p></div>`;
@@ -382,13 +406,14 @@ function clubBlock(D, A){
 function clubMissHtml(D){
   const K = D.clubs; if (!K.home) return '';
   const row = (h, list) => list.length ? `<div class="bsr-clubrow"><b>${esc(h)} (${fmt(list.length)})</b><p>${list.map(esc).join(' &middot; ')}</p></div>` : '';
-  const body = row('Not on the club roster', K.offRoster) + row('Roster ZIP not found', K.noAddr) + row('Outside every area', K.outside);
-  return body ? `<div class="bsr-clubmiss"><h4>Clubs not placed by their own ZIP <small>these have members this season but no usable club address${K.exported ? ` on the Webpoint club roster of ${esc(K.exported)}` : ''}</small></h4>${body}</div>` : '';
+  const body = row('No roster address and no coach ZIP', K.offRoster) + row('Roster ZIP not found, no coach ZIP', K.noAddr) + row('Outside every area', K.outside);
+  return body ? `<div class="bsr-clubmiss"><h4>Clubs not placed <small>no usable club address${K.exported ? ` on the Webpoint club roster of ${esc(K.exported)}` : ''} and no coach with a usable ZIP</small></h4>${body}</div>` : '';
 }
 function clubNote(D){
   const K = D.clubs;
   if (!K.home) return 'A club is counted in every area where it has members.';
   return 'Clubs are counted once, in the area of the county of their own address ZIP on the Webpoint club roster.'
+    + (K.byCoach.length ? ` * ${fmt(K.byCoach.length)} club${K.byCoach.length === 1 ? ' has' : 's have'} no usable roster address and ${K.byCoach.length === 1 ? 'is' : 'are'} placed at the ZIP where most of ${K.byCoach.length === 1 ? 'its' : 'their'} coaches live.` : '')
     + (K.nearby.length ? ` ${K.nearby.join(', ')}: county not in any area on this map, counted in the area around it.` : '')
     + ((K.offRoster.length + K.noAddr.length) ? ` ${fmt(K.offRoster.length + K.noAddr.length)} club${K.offRoster.length + K.noAddr.length === 1 ? '' : 's'} with no usable roster address ${K.offRoster.length + K.noAddr.length === 1 ? 'is' : 'are'} not counted.` : '');
 }
