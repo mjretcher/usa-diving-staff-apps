@@ -236,3 +236,20 @@ body.hp-app .mr-main { max-width: 1600px; }
 .mr-ask-a { border-left: 4px solid var(--brand-pool); padding: 10px 14px; background: rgba(143,195,234,.12); border-radius: var(--radius); }
 .mr-ask-h { font: 700 12px/1.3 var(--font-ui); text-transform: uppercase; letter-spacing: .05em; color: var(--brand-blue); margin-bottom: 4px; }
 .mr-ask-ans { font-size: 17px; line-height: 1.4; }
+
+/* Add results: one status line that stays put, and the recent saves list */
+.mr-upstat { margin: 10px 0; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line, #E4E7EF); background: var(--surface-2, #F6F8FC); font: 500 14px/1.45 var(--font-ui); color: var(--ink, #171F69); }
+.mr-upstat[hidden] { display: none; }
+.mr-upstat ul { margin: 6px 0 4px 18px; padding: 0; }
+.mr-upstat .mr-btns { margin-top: 6px; }
+.mr-upstat.busy { border-color: var(--brand-sky, #8FC3EA); background: rgba(143,195,234,.14); }
+.mr-upstat.busy::before { content: ''; display: inline-block; width: 12px; height: 12px; margin-right: 8px; vertical-align: -1px; border: 2px solid var(--brand-pool, #009AC7); border-right-color: transparent; border-radius: 50%; animation: mrspin .8s linear infinite; }
+.mr-upstat.ready, .mr-upstat.ok { border-color: var(--status-direct-border, #9AD3B4); background: var(--status-direct-bg, #E8F6EE); }
+.mr-upstat.ok b:first-child::before { content: '\2713  '; }
+.mr-upstat.warn { border-color: #E8C36A; background: #FFF7E0; }
+.mr-upstat.bad { border-color: var(--brand-red, #E31937); background: #FDECEF; }
+@keyframes mrspin { to { transform: rotate(360deg); } }
+.mr-uprecent { margin-top: 14px; display: flex; flex-direction: column; gap: 6px; }
+.mr-uprecent tr.new td { background: var(--status-direct-bg, #E8F6EE); font-weight: 600; }
+.mr-dlgerr { margin: 0; color: var(--brand-red, #E31937); font: 600 13px/1.35 var(--font-ui); }
+.mr-dlgerr[hidden] { display: none; }
