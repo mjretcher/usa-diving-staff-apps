@@ -416,8 +416,10 @@ function renderMeet() {
   const m = S.meet;
   $('mrMeetHead').innerHTML = `<div class="mr-mh"><div><h2>${esc(m.name)}</h2><div class="mr-sub">${esc(m.cat)} · ${m.year} · ${S.events.length} events · ${m.src === 'hand' ? 'entered by hand' : 'DiveMeets results, official as published'}</div></div>
     <div class="mr-btns">${S.hpReady ? `<button type="button" class="btn btn-sm" id="mrStatus">${inProgress(m) ? 'Mark complete' : 'Mark not complete yet'}</button>` : ''}<button type="button" class="btn btn-sm" id="mrXlsx">Download meet (Excel)</button></div></div>
+    <div id="mrDone"></div>
     ${inProgress(m) ? `<div class="mr-checks mr-wip"><b>Not complete yet.</b> Results are still coming in; events without a final are not finished. </div>` : ''}
     ${S.syncLeft ? `<div class="mr-checks"><b>${S.syncLeft} synchro pair${S.syncLeft === 1 ? '' : 's'} with one diver on file.</b> The results on file name only the first diver. <button type="button" class="mr-link" id="mrSyncBtn">Confirm the partner${S.syncLeft === 1 ? '' : 's'}</button></div>` : ''}`;
+  if (window.MRComplete) window.MRComplete.render($('mrDone'), m, S.events, S.hpReady && inProgress(m));
   $('mrEvents').innerHTML = S.events.map((e, i) => `<button type="button" role="tab" class="mr-evtab${i === S.cur ? ' on' : ''}" data-ev="${i}" aria-selected="${i === S.cur}">${esc(e.title)}</button>`).join('');
   renderEvent();
 }
@@ -1023,6 +1025,16 @@ document.addEventListener('dragover', (e) => { if (onEnter()) e.preventDefault()
 document.addEventListener('drop', (e) => { if (!onEnter() || e.defaultPrevented) return; e.preventDefault();
   upRead([...(e.dataTransfer ? e.dataTransfer.files : [])].filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf')); });
 window.__MR_ask = (t, h, cb) => askReason(t, h, cb);
+// "All results are in": mark the meet complete, with the check as the note.
+window.__MR_markComplete = (R) => {
+  const m = S.meet; if (!m) return;
+  askReason('Mark meet complete', `${m.name}: all ${R.items.length} events and rounds in the schedule have results on file.`, async (w, y) => {
+    await nq(`INSERT INTO hp_results.meet_status (meet_name, meet_year, status, note, changed_by, changed_at) VALUES ($1,$2,'complete',$3,$4, now())
+      ON CONFLICT (meet_name, meet_year) DO UPDATE SET status = EXCLUDED.status, note = EXCLUDED.note, changed_by = EXCLUDED.changed_by, changed_at = now()`,
+      [baseName(m), String(m.year), y || `All ${R.items.length} events and rounds in the schedule are in.`, w]);
+    await loadMeetStatus(); renderMeetList(); renderMeet(); toast('Meet marked complete.', { kind: 'success' });
+  });
+};
 window.__MR_inProgress = (m) => inProgress(m);
 window.__MR_refresh = () => { if (S.meet && S.meet.src !== 'hand') openMeet(S.meet.id); };
 window.__MR_open = (id) => { show('meet'); openMeet(id); window.scrollTo(0, 0); };

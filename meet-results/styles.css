@@ -253,3 +253,17 @@ body.hp-app .mr-main { max-width: 1600px; }
 .mr-uprecent tr.new td { background: var(--status-direct-bg, #E8F6EE); font-weight: 600; }
 .mr-dlgerr { margin: 0; color: var(--brand-red, #E31937); font: 600 13px/1.35 var(--font-ui); }
 .mr-dlgerr[hidden] { display: none; }
+
+/* Meet: are all the results in? */
+.mr-done { margin: 10px 0 4px; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--line, #E4E7EF); background: var(--surface-2, #F6F8FC); font: 500 14px/1.45 var(--font-ui); }
+.mr-done.all { border-color: var(--status-direct-border, #9AD3B4); background: var(--status-direct-bg, #E8F6EE); }
+.mr-done.all > .mr-done-h b:first-child::before { content: '\2713  '; }
+.mr-done.part { border-color: #E8C36A; background: #FFF7E0; }
+.mr-done-h { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
+.mr-done-h .btn { margin-left: 6px; }
+.mr-done .mr-tw { margin-top: 8px; }
+.mr-done tr.miss td { background: #FFF7E0; }
+.mr-done .ok { color: var(--status-direct, #1B7A47); font-weight: 700; }
+.mr-done .no { color: var(--brand-red, #E31937); font-weight: 700; }
+.mr-done-pick { display: flex; gap: 8px; align-items: center; margin-top: 8px; font: 600 12px/1.2 var(--font-ui); color: var(--ink-2); }
+.mr-done-pick select { max-width: 520px; }
