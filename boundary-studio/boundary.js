@@ -480,13 +480,15 @@ function openRenumber(L){
   const groupOfCounty = f => { const ri = S.assign[f]; return (ri == null || ri < 0 || ri >= S.regions.length) ? -1 : (TG.of[ri] == null ? -1 : TG.of[ri]); };
 
   // Areas as paths, a badge spot for each, and the borders between them.
-  const solid = names.map(() => []), pale = names.map(() => []), none = [], cen = names.map(() => []);
+  const solid = names.map(() => []), pale = names.map(() => []), none = [], cen = names.map(() => []), box = names.map(() => null);
   const gOf = {};
   for (const c of S.geo.counties){
     const g = groupOfCounty(c.f); gOf[c.f] = g;
     if (g < 0){ none.push(c.d); continue; }
     (countyEmpty(c.f) ? pale : solid)[g].push(c.d);
     cen[g].push({p: pathCentre(c.d), far: c.st === 'AK' || c.st === 'HI'});
+    if (c.st !== 'AK' && c.st !== 'HI'){ const b = countyBox(c), B0 = box[g];
+      box[g] = B0 ? [Math.min(B0[0], b[0]), Math.min(B0[1], b[1]), Math.max(B0[2], b[2]), Math.max(B0[3], b[3])] : b.slice(); }
   }
   const spot = cen.map(list => {
     const use = list.some(x => !x.far) ? list.filter(x => !x.far) : list;
@@ -602,9 +604,13 @@ function openRenumber(L){
       + `<text text-anchor="middle" y="5.5" font-size="15" font-weight="800" fill="#171f69" font-family="Inter,sans-serif">${esc(txt)}</text></g>`; };
   const draw = () => {
     const sp = spotOf();
-    bd.innerHTML = names.map((_, g) => { const p = spot[g]; if (!p) return '';
+    // An area smaller than its badge (Region 12, Orange County) gets the badge
+    // beside it with a leader line, so the area's colour still shows.
+    const bw = g => Math.max(26, String(numAt(sp[g])).length * 9 + 14);
+    const put = placeBadges(names.map((_, g) => spot[g] ? {x: spot[g][0], y: spot[g][1], w: bw(g), h: 26, box: box[g]} : null));
+    bd.innerHTML = names.map((_, g) => { if (!spot[g]) return ''; const P = put[g], p = [P.x, P.y];
       const moved = sp[g] !== g;
-      return badge(g, p[0], p[1], numAt(sp[g]), sel === g ? '#f59e0b' : color(g))
+      return badgeLeadSvg(P, null, 1.4) + badge(g, p[0], p[1], numAt(sp[g]), sel === g ? '#f59e0b' : color(g))
         + (moved ? `<text x="${p[0].toFixed(1)}" y="${(p[1] + 24).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#b45309" stroke="#fff" stroke-width="2.5" paint-order="stroke" pointer-events="none" font-family="Inter,sans-serif">was ${esc(numAt(g))}</text>` : ''); }).join('');
     hl.setAttribute('d', sel == null ? '' : areaD(sel));
     let bad = 0;
@@ -8976,6 +8982,7 @@ window.BoundaryAPI = {
      lighter shade there is lighter in a report. Follows the map's own choice of
      members or clubs; a map set to no fading still fades by members in a report. */
   countyLight: fips => { const g = meetStore().fade === 'clubs' ? clubGeo() : null; return g ? !g.counties.has(fips) : countyEmpty(fips); },
+  countyBox, placeBadges, badgeLeadSvg,
   countyLightBasis: () => (meetStore().fade === 'clubs' && clubGeo()) ? 'clubs' : 'members',
   /* Members by exact membership type for each area at a level. 2026 only, like
      every count by exact type; null for another season. */
@@ -9671,6 +9678,75 @@ const meetSigned = d => d == null ? '' : d === 0 ? '' : (d > 0 ? '+' : '−') + 
 
 /* ---------- clubs: which county each one is in, and where to draw it ---------- */
 const clubKey = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+/* A county's bounding box [x0, y0, x1, y1], worked out once per county. */
+const _boxCache = new WeakMap();
+function countyBox(c){
+  let b = _boxCache.get(c); if (b) return b;
+  const n = (c.d.match(/-?\d+(?:\.\d+)?/g) || []).map(Number);
+  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+  for (let i = 0; i + 1 < n.length; i += 2){ if (n[i] < x0) x0 = n[i]; if (n[i] > x1) x1 = n[i]; if (n[i+1] < y0) y0 = n[i+1]; if (n[i+1] > y1) y1 = n[i+1]; }
+  b = [x0, y0, x1, y1]; _boxCache.set(c, b); return b;
+}
+/* Where each area's number badge goes on a map (Mike, 2026-12-16: Region 12 is
+   Orange County alone, and its "12" badge covered the whole county so its
+   colour could not be seen). items: [{x, y, w, h, box}] -- the badge's own spot
+   and size, and the area's bounding box (null if the area is not drawn).
+   An area too small for its badge gets the badge moved off to the side, onto
+   open ground or sea where possible, with a leader line back to the spot.
+   Returns [{x, y, lead}] (lead = [x, y] of the spot, or null). */
+function placeBadges(items, view){
+  view = view || [0, 0, 975, 610];
+  if (!S.geo) return items.map(it => it ? {x: it.x, y: it.y, lead: null} : null);
+  // Land under a badge: 15 sample points tested against the counties near them.
+  const rings = c => { if (!c._rings) c._rings = c.d.split(/(?=M)/).map(r => { const n = (r.match(/-?\d+(?:\.\d+)?/g) || []).map(Number), q = [];
+    for (let i = 0; i + 1 < n.length; i += 2) q.push([n[i], n[i + 1]]); return q; }); return c._rings; };
+  const inside = (x, y, q) => { let o = false; for (let i = 0, j = q.length - 1; i < q.length; j = i++){
+    if ((q[i][1] > y) !== (q[j][1] > y) && x < (q[j][0] - q[i][0]) * (y - q[i][1]) / (q[j][1] - q[i][1]) + q[i][0]) o = !o; } return o; };
+  const landUnder = R => { const near = S.geo.counties.filter(c => { const b = countyBox(c); return b[0] < R[2] && b[2] > R[0] && b[1] < R[3] && b[3] > R[1]; });
+    if (!near.length) return 0; let hit = 0;
+    for (let a = 0; a < 5; a++) for (let b = 0; b < 3; b++){ const x = R[0] + (R[2] - R[0]) * (a + 0.5) / 5, y = R[1] + (R[3] - R[1]) * (b + 0.5) / 3;
+      if (near.some(c => rings(c).some(q => inside(x, y, q)))) hit++; }
+    return hit; };
+  const small = it => { if (!it || !it.box) return false;
+    const bw = it.box[2] - it.box[0], bh = it.box[3] - it.box[1];
+    return bw * bh < it.w * it.h * 2.5 && (bw < it.w * 1.3 || bh < it.h * 1.3); };
+  const out = items.map(it => it ? {x: it.x, y: it.y, lead: null} : null);
+  const rects = [];   // badges already placed, plus the small areas themselves
+  const rectOf = (x, y, w, h) => [x - w / 2, y - h / 2, x + w / 2, y + h / 2];
+  const overlap = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+  items.forEach((it, i) => { if (it && !small(it)) rects.push(rectOf(it.x, it.y, it.w, it.h)); });
+  items.forEach(it => { if (small(it)) rects.push(it.box); });
+  items.forEach((it, i) => {
+    if (!small(it)) return;
+    const bx = it.box, cx = (bx[0] + bx[2]) / 2, cy = (bx[1] + bx[3]) / 2;
+    const half = Math.hypot(bx[2] - bx[0], bx[3] - bx[1]) / 2;
+    let best = null, bs = Infinity;
+    for (const dist of [10, 18, 28]){
+      const r = half + Math.hypot(it.w, it.h) / 2 + dist;
+      for (let a = 0; a < 16; a++){
+        const ang = a * Math.PI / 8, x = cx + Math.cos(ang) * r, y = cy + Math.sin(ang) * r;
+        const R = rectOf(x, y, it.w, it.h);
+        let sc = dist * 0.4;
+        if (R[0] < view[0] + 2 || R[1] < view[1] + 2 || R[2] > view[0] + view[2] - 2 || R[3] > view[1] + view[3] - 2) sc += 1e6;
+        for (const q of rects) sc += overlap(R, q) * 50;
+        // prefer sea: how much of the badge sits over land
+        sc += landUnder(R) * 6;
+        if (sc < bs){ bs = sc; best = [x, y]; }
+      }
+    }
+    if (!best) return;
+    out[i] = {x: best[0], y: best[1], lead: [cx, cy]};
+    rects.push(rectOf(best[0], best[1], it.w, it.h));
+  });
+  return out;
+}
+/* The leader line and dot for a moved badge; empty when the badge was not moved. */
+function badgeLeadSvg(p, color, scale){
+  if (!p || !p.lead) return '';
+  const k = scale || 1;
+  return `<line x1="${p.lead[0].toFixed(1)}" y1="${p.lead[1].toFixed(1)}" x2="${p.x.toFixed(1)}" y2="${p.y.toFixed(1)}" stroke="#171f69" stroke-width="${(0.9 * k).toFixed(2)}" pointer-events="none"/>`
+    + `<circle cx="${p.lead[0].toFixed(1)}" cy="${p.lead[1].toFixed(1)}" r="${(1.6 * k).toFixed(2)}" fill="#171f69" stroke="#fff" stroke-width="${(0.6 * k).toFixed(2)}" pointer-events="none"/>`;
+}
 function pathCentre(d){
   const n = (d.match(/-?\d+(?:\.\d+)?/g) || []).map(Number);
   let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;

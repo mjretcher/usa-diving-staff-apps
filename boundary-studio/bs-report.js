@@ -198,6 +198,10 @@ function build(L){
     if (!allFill) (light(c.f) ? A.pale : A.solid).push(c.d);
     const p = /M\s*(-?[\d.]+)[ ,](-?[\d.]+)/.exec(c.d);     // a county's first point is close enough for a label
     if (p) A.lp.push([+p[1], +p[2], /^(02|15)/.test(String(c.f).padStart(5, '0'))]);
+    // The area's extent (mainland counties only, like the label), so the map can
+    // tell when an area is too small for its number badge.
+    if (!/^(02|15)/.test(String(c.f).padStart(5, '0')) && api.countyBox){ const b = api.countyBox(c);
+      A.box = A.box ? [Math.min(A.box[0], b[0]), Math.min(A.box[1], b[1]), Math.max(A.box[2], b[2]), Math.max(A.box[3], b[3])] : b.slice(); }
   });
   // Bold lines where one area meets another: the county edges whose two sides
   // are drawn in different areas.
@@ -305,10 +309,16 @@ function mapSvg(D){
     ? `<path d="${parts.join('')}" fill="${color}"${op} stroke="#fff"${sw}/>` : '';
   const body = D.areas.map(A => one(A.pale, A.color, ' fill-opacity="0.6"') + one(A.solid, A.color, '')).join('')
     + (D.un.length ? `<path d="${D.un.join('')}" fill="#e2e8f2" stroke="#fff" stroke-opacity="0.5" stroke-width="0.2"/>` : '');
-  const labels = D.areas.map(A => {
+  // A badge bigger than its area (Region 12 is Orange County alone) is moved to
+  // the side with a leader line, so the area's own colour still shows.
+  const items = D.areas.map(A => A.pts ? {x: A.cx / A.pts, y: A.cy / A.pts, w: 11 + A.badge.length * 6.2, h: 20, box: A.box || null} : null);
+  const vb = String(geo.viewBox || '0 0 975 610').split(/[\s,]+/).map(Number);
+  const spots = B().placeBadges ? B().placeBadges(items, vb) : items;
+  const labels = D.areas.map((A, i) => {
     if (!A.pts) return '';
-    const x = (A.cx / A.pts).toFixed(1), y = (A.cy / A.pts).toFixed(1), w = 11 + A.badge.length * 6.2;
-    return `<g class="bsr-lab"><rect x="${(x - w / 2).toFixed(1)}" y="${(y - 10).toFixed(1)}" width="${w.toFixed(1)}" height="20" rx="10" fill="#fff" stroke="${A.color}" stroke-width="1.6"/>
+    const P = spots[i] || items[i];
+    const x = P.x.toFixed(1), y = P.y.toFixed(1), w = items[i].w;
+    return (B().badgeLeadSvg ? B().badgeLeadSvg(P) : '') + `<g class="bsr-lab"><rect x="${(x - w / 2).toFixed(1)}" y="${(y - 10).toFixed(1)}" width="${w.toFixed(1)}" height="20" rx="10" fill="#fff" stroke="${A.color}" stroke-width="1.6"/>
       <text x="${x}" y="${(+y + 4.3).toFixed(1)}" text-anchor="middle">${esc(A.badge)}</text></g>`;
   }).join('');
   return `<svg class="bsr-map" viewBox="${esc(geo.viewBox || '0 0 975 610')}" role="img" aria-label="Map of ${esc(B().tierName(D.L))}">
