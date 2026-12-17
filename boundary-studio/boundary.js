@@ -8947,6 +8947,7 @@ window._bsAutoApply = function(){
    Every accessor returns live values, so a generated report always reflects
    the exact scenario the user is looking at when they hit "Build report". */
 window.BoundaryAPI = {
+  stateNames: US_STATES,
   ready:      () => !!(S.booted && S.geo),
   geo:        () => S.geo,
   age:        () => S.age,

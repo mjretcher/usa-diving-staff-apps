@@ -21,7 +21,7 @@ const KEY = 'usad.bs.report';
 const DEFAULTS = {page: 'areas', level: 0, layout: 'summary', counts: ['comp', 'coaches', 'clubs'],
                   age: false, gender: false, boards: false, maps: true, clubNames: false, share: false,
                   routes: true, athletes: true, eachMeet: false, even: false, change: false, cmp26: false, cmp25: false,
-                  mapFill: 'shaded', clubBasis: 'home', area: null, choiceStage: 'Regionals', choiceYear: null, choiceStages: null, choiceSeasons: null, cAge: true, cGender: true, cAreas: true, cFlows: true};
+                  mapFill: 'shaded', countyList: false, clubBasis: 'home', area: null, choiceStage: 'Regionals', choiceYear: null, choiceStages: null, choiceSeasons: null, cAge: true, cGender: true, cAreas: true, cFlows: true};
 let ST = null;
 function state(){
   if (ST) return ST;
@@ -298,7 +298,33 @@ function build(L){
   const label = k => { const C = COUNTS.find(x => x.k === k);
     if (k === 'clubs' && !home) return 'Clubs with members here';
     return (!typed && C.other) ? C.other : C.label; };
-  return {L, TG, n, areas, un, allFill, filled, edges, typed, cath, cells, value, total, label, base, was, clubs, clubName};
+  return {L, TG, n, areas, un, allFill, filled, edges, typed, cath, cells, value, total, label, base, was, clubs, clubName, gOf, shown};
+}
+
+/* The counties of each state that is split between areas, area by area
+   (Mike, 2026-12-17: an optional list, on the page and on the map picture,
+   for the public website). Counted on the map with its gaps filled the way
+   "All counties" draws it, so a split state is listed county for county and
+   a state wholly inside one area is not listed at all. */
+function splitCounties(D){
+  if (D.split) return D.split;
+  const geo = B().geo(), names = B().stateNames || {};
+  const g = D.allFill ? D.shown : fillGaps(countyTopo(geo), D.gOf, geo.counties.map(c => c.st));
+  const by = new Map();                         // state -> area index -> county names
+  geo.counties.forEach((c, i) => {
+    let m = by.get(c.st); if (!m) by.set(c.st, m = new Map());
+    const gi = g[i] >= 0 ? g[i] : -1;
+    if (!m.has(gi)) m.set(gi, []); m.get(gi).push(c.n); });
+  const out = D.areas.map(() => []);
+  by.forEach((m, st) => { if (m.size < 2) return;
+    m.forEach((list, gi) => { if (gi >= 0) out[gi].push({st, name: names[st] || st, counties: list.slice().sort((a, b) => a.localeCompare(b))}); }); });
+  out.forEach(P => P.sort((a, b) => a.name.localeCompare(b.name)));
+  return (D.split = out);
+}
+function countyListHtml(D){
+  const api = B(), P = splitCounties(D), one = s => String(s).replace(/s$/, '').toLowerCase();
+  const rows = D.areas.map((A, i) => P[i].length ? `<div class="bsr-clubrow"><b><span class="bsr-badge sm" style="--c:${A.color}">${esc(A.badge)}</span>${esc(A.name)}</b><p>${P[i].map(x => `<b>${esc(x.name)}:</b> ${x.counties.map(esc).join(', ')}`).join('<br>')}</p></div>` : '').join('');
+  return `<section class="bsr-cnt"><h2 class="bsr-h2">Counties in states split between ${esc(api.tierName(D.L).toLowerCase())}</h2>${rows || `<p class="bsr-foot">No state is split: every state is wholly inside one ${esc(one(api.tierName(D.L)))}.</p>`}</section>`;
 }
 
 /* ---------- map ---------- */
@@ -587,6 +613,7 @@ function stripHtml(S, levels, typed, hasBase){
       <span class="bsr-lbl">Layout</span>${seg('data-bsr-layout', [['summary', 'Summary'], ['grid', 'Grid'], ['table', 'Table']], S.layout)}
       ${S.page === 'areas' && !S.area ? `<span class="bsr-lbl" title="Club's own ZIP: each club counted once, in the area of its own address on the Webpoint club roster. Where members live: a club counted in every area where it has a member living.">Clubs by</span>${seg('data-bsr-clubbasis', [['home', "Club's own ZIP"], ['members', 'Where members live']], S.clubBasis === 'members' ? 'members' : 'home')}` : ''}
       ${S.page === 'areas' || S.page === 'structure' ? `<span class="bsr-lbl" title="Shaded: counties drawn as on the Map tab, lighter where there is no club or member. All counties: every county in full colour, with a dark line around each region or zone.">Map</span>${seg('data-bsr-mapfill', [['shaded', 'Shaded'], ['all', 'All counties']], S.mapFill === 'all' ? 'all' : 'shaded')}` : ''}
+      ${S.page === 'areas' && !S.area ? `<label class="bsr-tick" title="For each state split between areas, the counties in each area. Shown under the cards and on the Map as PNG / JPEG picture."><input type="checkbox" data-bsr-countylist${S.countyList ? ' checked' : ''}> County lists</label>` : ''}
       <span class="bsr-grow"></span>
       <button class="bsr-btn${LIVE && !LIVE.closed ? ' on' : ''}" id="bsrLive" title="Opens this report in its own window for the big screen. It redraws by itself as you change the map, on any tab.">Live screen</button>
       <button class="bsr-btn" id="bsrFile" title="One file with this page only, to send or post. It opens in any browser and holds nothing else.">Save as a file</button>
@@ -654,7 +681,7 @@ function areasHtml(S, levels, D, sectionOnly){
       ${S.clubNames && S.layout !== 'table' ? clubMissHtml(D) : ''}
       <p class="bsr-foot">${notes.join(' ')}</p>
       </div>
-      </div>${clubSec}
+      </div>${clubSec}${S.countyList ? countyListHtml(D) : ''}
     </div></div>`;
 }
 
@@ -1212,6 +1239,7 @@ function wire(root){
     S.inc = Object.assign({}, SUMINC, {counts: COUNTS.map(C => C.k), pct: COUNTS.filter(C => C.k !== 'clubs').map(C => C.k)}); again(); }));
   LAST = {root, again};
   root.querySelectorAll('[data-bsr-clubbasis]').forEach(b => b.addEventListener('click', () => { S.clubBasis = b.dataset.bsrClubbasis; again(); }));
+  root.querySelectorAll('[data-bsr-countylist]').forEach(b => b.addEventListener('change', () => { S.countyList = b.checked; again(); }));
   root.querySelectorAll('[data-bsr-mapfill]').forEach(b => b.addEventListener('click', () => { S.mapFill = b.dataset.bsrMapfill; again(); }));
   root.querySelectorAll('[data-bsr-count]').forEach(b => b.addEventListener('click', () => {
     const k = b.dataset.bsrCount, i = S.counts.indexOf(k);
@@ -1343,7 +1371,12 @@ function mapImage(root, type, btn){
   const head = root.querySelector('.bsr-head h1'), sub = root.querySelector('.bsr-head p');
   const title = head ? head.textContent.trim().replace(/\s+/g, ' ') : 'Map';
   const subtitle = sub ? sub.textContent.trim().replace(/\s+/g, ' ') : '';
-  const areas = whole ? (() => { try { return build(S.level).areas; } catch(e){ return []; } })() : [];
+  const D = whole ? (() => { try { return build(S.level); } catch(e){ return null; } })() : null;
+  const areas = D ? D.areas : [];
+  // County lists (when ticked): under the key, each area with the counties of
+  // every state it shares with another area.
+  let split = [];
+  if (D && S.countyList){ try { const P = splitCounties(D); split = areas.map((A, i) => ({A, P: P[i]})).filter(x => x.P.length); } catch(e){ split = []; } }
   const vb = (src.getAttribute('viewBox') || '0 0 975 610').split(/[\s,]+/).map(Number);
   const W = 3000, pad = 90, mapW = W - 2 * pad, mapH = Math.round(mapW * vb[3] / vb[2]);
   const clone = src.cloneNode(true);
@@ -1361,7 +1394,19 @@ function mapImage(root, type, btn){
   items.forEach(it => { if (row.length && rw + it.w > mapW){ rows.push(row); row = []; rw = 0; } row.push(it); rw += it.w; });
   if (row.length) rows.push(row);
   const top = pad + 70 + 40, keyH = rows.length ? 40 + rows.length * 70 : 0;
-  const H = top + mapH + keyH + pad;
+  // County lists: wrapped to the map's width, beside each area's badge.
+  const LF = '400 32px Inter, Arial, Helvetica, sans-serif', LB = '700 32px Inter, Arial, Helvetica, sans-serif', LH = 44, tx = 70;
+  const lines = [];                              // {A} starts an area; {st, text} is one line of counties
+  split.forEach(({A, P}) => { lines.push({A});
+    P.forEach(x => { c0.font = LB; const lead = x.name + ': ', lw = c0.measureText(lead).width; c0.font = LF;
+      let cur = '', first = true;
+      x.counties.forEach((nm, k) => { const piece = nm + (k < x.counties.length - 1 ? ',' : '');
+        const tryS = cur ? cur + ' ' + piece : piece;
+        if (cur && c0.measureText(tryS).width + (first ? lw : 0) > mapW - tx){ lines.push({lead: first ? lead : '', text: cur}); cur = piece; first = false; }
+        else cur = tryS; });
+      lines.push({lead: first ? lead : '', text: cur}); }); });
+  const listH = lines.length ? 50 + lines.reduce((h, l) => h + (l.A ? 64 : LH), 0) + 12 * Math.max(0, split.length - 1) : 0;
+  const H = top + mapH + keyH + listH + pad;
   const light = hex => { const m = /^#?([\da-f]{6})$/i.exec(String(hex).trim()); if (!m) return false;
     const v = parseInt(m[1], 16); return (0.299 * (v >> 16) + 0.587 * ((v >> 8) & 255) + 0.114 * (v & 255)) > 170; };
   const img = new Image();
@@ -1383,6 +1428,18 @@ function mapImage(root, type, btn){
         g.fillStyle = '#1e293b'; g.font = '500 40px Inter, Arial, Helvetica, sans-serif'; g.fillText(A.name, x + 70, y + 40);
         x += w; });
       y += 70; });
+    if (lines.length){ y += 50; let ln = 0;
+      lines.forEach(l => {
+        if (l.A){ if (ln++) y += 12;
+          g.fillStyle = l.A.color; g.beginPath(); g.arc(pad + 26, y + 26, 26, 0, Math.PI * 2); g.fill();
+          g.fillStyle = light(l.A.color) ? '#171f69' : '#fff'; g.font = '700 26px Inter, Arial, Helvetica, sans-serif'; g.textAlign = 'center';
+          g.fillText(l.A.badge, pad + 26, y + 36); g.textAlign = 'left';
+          g.fillStyle = '#1e293b'; g.font = '700 40px Inter, Arial, Helvetica, sans-serif'; g.fillText(l.A.name, pad + tx, y + 40);
+          y += 64; return; }
+        let x = pad + tx;
+        if (l.lead){ g.fillStyle = '#1e293b'; g.font = LB; g.fillText(l.lead, x, y + 32); x += g.measureText(l.lead).width; }
+        g.fillStyle = '#334155'; g.font = LF; g.fillText(l.text, x, y + 32);
+        y += LH; }); }
     URL.revokeObjectURL(url);
     const mime = type === 'jpeg' ? 'image/jpeg' : 'image/png';
     cv.toBlob(blob => {
@@ -1547,6 +1604,12 @@ const CSS = `
     overflow:visible !important;position:static !important;transform:none !important;background:#fff !important;box-shadow:none !important}
 }
 .bsr-clubsec{display:none}
+.bsr-tick{display:inline-flex;align-items:center;gap:5px;font-size:13px;font-weight:600;color:var(--ink);cursor:pointer;white-space:nowrap}
+.bsr-cnt{margin:14px 0 4px;padding:10px 12px;border:1px solid #e2e8f2;border-radius:8px;background:#fafbfd;break-inside:auto}
+.bsr-cnt .bsr-h2{margin:0 0 6px}
+.bsr-cnt .bsr-clubrow{display:grid;grid-template-columns:190px 1fr;gap:10px;padding:5px 0;border-top:1px solid #e2e8f2;break-inside:avoid}
+.bsr-cnt .bsr-clubrow>b{color:#171f69;white-space:nowrap}
+.bsr-cnt .bsr-clubrow p{margin:0;font-size:13px;line-height:1.5}
 .bsr-clubmiss{margin:14px 0 4px;padding:10px 12px;border:1px solid #e2e8f2;border-radius:8px;background:#fafbfd}
 .bsr-clubmiss h4{margin:0 0 6px;font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:#4b5568}
 .bsr-clubmiss h4 small{text-transform:none;letter-spacing:0;font-weight:400;margin-left:6px}
