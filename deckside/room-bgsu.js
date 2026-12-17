@@ -274,17 +274,18 @@ export function buildRoom(THREE, scene, canvasTex) {
   // ── scoreboard end (z = Z1): big orange banner, US flag, scoreboard, lights
   plane(RW, H, cx, H / 2, Z1, 0, Math.PI, cream(RW / 2, H / 2));
   const banner = pic(1024, 256, (c, w, h) => { c.fillStyle = '#d9461b'; c.fillRect(0, 0, w, h); const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, 'rgba(255,255,255,0.08)'); gr.addColorStop(1, 'rgba(0,0,0,0.1)'); c.fillStyle = gr; c.fillRect(0, 0, w, h); c.fillStyle = '#fff4ea'; c.textAlign = 'center'; c.font = '500 66px Georgia, "Times New Roman", serif'; c.fillText('Bowling Green', w / 2, h * 0.43); c.fillText('State University', w / 2, h * 0.78); });
-  // The "Bowling Green State University" sign is the face of a soffit that juts out over the deck, toward the tower side, with downlights underneath.
+  // The "Bowling Green State University" sign is on the face of a soffit that juts out over the deck along the whole scoreboard wall, with downlights underneath.
   { const sx = -6.0, sw = 19, sd = 2.6, sy = 8.4, sh = 4.4, sof = M(0xd9461b, { roughness: 0.8 }), under = M(0xf2f2ef, { roughness: 0.9 });
-    box(sw, sh, sd, sx, sy, Z1 - sd / 2, [sof, sof, sof, under, sof, sof], false);
+    box(RW, sh, sd, cx, sy, Z1 - sd / 2, [sof, sof, sof, under, sof, sof], false);
+    const face = pic(256, 64, (c, w, h) => { c.fillStyle = '#d9461b'; c.fillRect(0, 0, w, h); const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, 'rgba(255,255,255,0.08)'); gr.addColorStop(1, 'rgba(0,0,0,0.1)'); c.fillStyle = gr; c.fillRect(0, 0, w, h); });
+    plane(RW, sh, cx, sy, Z1 - sd - 0.005, 0, Math.PI, face);
     plane(sw, sh, sx, sy, Z1 - sd - 0.01, 0, Math.PI, banner);
-    for (let i = 0; i < 6; i++) for (let j = 0; j < 2; j++) plane(0.35, 0.35, sx - sw / 2 + 1.6 + i * 3.15, sy - sh / 2 - 0.01, Z1 - 0.7 - j * 1.2, Math.PI / 2, 0, B(0xffffff)); }
+    const n = Math.floor((RW - 2) / 3.1);
+    for (let i = 0; i <= n; i++) for (let j = 0; j < 2; j++) plane(0.35, 0.35, X0 + 1 + i * (RW - 2) / n, sy - sh / 2 - 0.01, Z1 - 0.7 - j * 1.2, Math.PI / 2, 0, B(0xffffff)); }
   const sb = pic(512, 288, (c, w, h) => { c.fillStyle = '#0a0a0c'; c.fillRect(0, 0, w, h); c.fillStyle = '#ff3b2f'; c.textAlign = 'center'; c.font = '700 92px "JetBrains Mono", monospace'; c.fillText('2027 MAC', w / 2, h * 0.42); c.font = '600 40px "JetBrains Mono", monospace'; c.fillText('BGSU COOPER POOL', w / 2, h * 0.75); }, { emissiveIntensity: 0.9 });
   box(4.4, 2.5, 0.25, 0, 4.0, Z1 - 0.15, [black, black, black, black, sb, black]);
   const flag = pic(190, 100, (c, w, h) => { for (let i = 0; i < 13; i++) { c.fillStyle = i % 2 ? '#ffffff' : '#b22234'; c.fillRect(0, i * h / 13, w, h / 13 + 1); } c.fillStyle = '#3c3b6e'; c.fillRect(0, 0, w * 0.4, h * 7 / 13); c.fillStyle = '#fff'; for (let r = 0; r < 5; r++) for (let k = 0; k < 6; k++) c.fillRect(5 + k * 12, 5 + r * 10, 3, 3); });
   plane(3.4, 1.8, -4.4, 4.2, Z1 - 0.05, 0, Math.PI, flag);   // flag to the left of the scoreboard, seen from the pool
-  plane(1.1, 1.4, 9.4, 4.2, Z1 - 0.05, 0, Math.PI, M(0x1a1a1a)); plane(1.8, 1.4, 4.4, 4.2, Z1 - 0.05, 0, Math.PI, M(0xd9cfc4));
-  box(0.9, 3.0, 0.9, X1 - 2.2, 4.6, Z1 - 0.5, M(0x2b2d30));
   // entrance doors at the balcony-side corner of the scoreboard end
   plane(2.6, 2.4, XB - 2.2, 1.2, Z1 - 0.04, 0, Math.PI, M(0x4a3a30));
 
