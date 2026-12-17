@@ -139,3 +139,22 @@ html:has(body.dk) { scrollbar-gutter: stable; }
 .dk-tools { position: absolute; left: 10px; top: 10px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; background: rgba(255,255,255,.94); border: 1px solid var(--line); border-radius: var(--radius-md); padding: 6px 8px; box-shadow: 0 2px 8px rgba(23,31,105,.12); max-width: calc(100% - 20px); }
 .dk-tools[hidden] { display: none; }
 .dk-tools span { font-size: 11.5px; color: var(--ink-3); margin-left: 4px; }
+
+/* BGSU events (2027 MAC Championships at Cooper Pool): orange and brown in place of USA Diving blue. */
+body.dk-theme-bgsu { --brand-blue: #4f2c1d; --brand-blue-700: #6b3c27; --brand-blue-800: #3d2116; --brand-pool: #fe5000; --brand-sky: #ffb38a;
+  --nav-bg: #26140b; --nav-ink: #f3e4da; --nav-muted: rgba(243,228,218,.5); --nav-active-bg: rgba(254,80,0,.18); --nav-active-ink: #ff8a4c; --bg: #f7f2ee; }
+body.dk-theme-bgsu .app-topbar { background: linear-gradient(180deg, #2f190d, #1f1009); box-shadow: inset 0 -3px 0 #fe5000, 0 6px 22px rgba(40,20,10,.2); }
+body.dk-theme-bgsu .brand-mark { background: #fe5000; }
+body.dk-theme-bgsu .dk-evt select { background: #3d2116; }
+body.dk-theme-bgsu .dk-stage { background: #26140b; }
+body.dk-theme-bgsu .dk-btn:hover { border-color: #fe5000; color: #c2410c; }
+body.dk-theme-bgsu .dk-btn.primary { background: #fe5000; border-color: #fe5000; }
+body.dk-theme-bgsu .dk-btn.primary:hover { background: #d94400; color: #fff; }
+
+/* Saved copies list in Event settings */
+.dk-saved { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow: auto; }
+.dk-saved-row { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border: 1px solid var(--line, #dde3ea); border-radius: 8px; }
+.dk-saved-row > span { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.dk-saved-row small { color: var(--ink-2); font-size: 11px; }
+.dk-saved-row .dk-btn { padding: 4px 8px; font-size: 12px; }
+.dk-form .dk-check input { width: auto; flex: none; }

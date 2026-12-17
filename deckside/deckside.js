@@ -90,6 +90,68 @@
     return d;
   }
 
+  // The 2027 MAC Swimming & Diving Championships at BGSU's Cooper Pool (Feb 24-27, 2027) join the
+  // shared document once, with their own venue, a BGSU-coloured page and the Cooper Pool 3D room.
+  // If someone deletes the event later it is not put back.
+  function ensureMac() {
+    if (doc.seeded && doc.seeded.mac2027) return false;
+    doc.seeded = doc.seeded || {}; doc.seeded.mac2027 = 1;
+    if (doc.venues.some(function (v) { return v.room === 'bgsu'; })) return true;
+    function a(name, area, tier, qty, status, notes) { return { id: uid('a'), name: name, area: area, tier: tier, qty: qty, status: status, sponsor: '', price: '', notes: notes || '' }; }
+    var assets = [
+      a('Platform front, 7.5m', 'Diving wall', 'Prominent', 1, 'Open', 'GO FALCONS is on it now. On camera in every platform dive'),
+      a('Platform front, 5m', 'Diving wall', 'Prominent', 1, 'Open', 'GO FALCONS is on it now'),
+      a('Backdrop behind 3m springboards', 'Diving wall', 'Prominent', 1, 'Open', 'Wall behind the 3m stand, under the wall-of-fame strip'),
+      a('Backdrop behind 1m springboards', 'Diving wall', 'Prominent', 1, 'Open', ''),
+      a('Balcony rail banner 1', 'Balcony', 'Standard', 1, 'Open', 'Balcony front faces the diving wall and the pool'),
+      a('Balcony rail banner 2', 'Balcony', 'Standard', 1, 'Open', ''),
+      a('Balcony rail banner 3', 'Balcony', 'Standard', 1, 'Open', '')
+    ];
+    assets.push(a('Stands-end wall banner 1', 'Stands end', 'Standard', 1, 'Open', 'Orange lower wall under the Rec Center stands'));
+    assets.push(a('Stands-end wall banner 2', 'Stands end', 'Standard', 1, 'Open', ''));
+    for (var i = 1; i <= 8; i++) assets.push(a('Deck frame sign ' + i, i <= 4 ? 'Pool deck, stands end' : 'Pool deck, scoreboard end', 'Programmatic', 1, 'Open', ''));
+    assets.push(a('Scoring table front', 'Scoring table', 'Programmatic', 1, 'Open', ''));
+    assets.push(a('Media wall by the scoring table', 'Stands end', 'Prominent', 1, 'Open', 'Interviews and photos with the MAC logo'));
+    assets.push(a('Welcome arch at the team entrance', 'Team entrance', 'Prominent', 1, 'Open', 'East entrance, where teams come in'));
+    assets.push(a('Athlete walk-out arch', 'Scoreboard-end deck', 'Prominent', 1, 'Open', 'Intros: teams walk out here'));
+    assets.push(a('Awards ceremony', 'Awards', 'Prominent', 1, 'Open', 'PA mentions and ceremony visibility'));
+    assets.push(a('Awards backdrop', 'Awards', 'Prominent', 1, 'Open', 'Behind the podium in every medal photo'));
+    ['1st place', '2nd place', '3rd place'].forEach(function (p) { assets.push(a('Podium front, ' + p, 'Awards', 'Prominent', 1, 'Open', 'Size is a placeholder until the podium is measured')); });
+    assets.push(a('Heat sheet and meet program ad', 'Print', 'Standard', 1, 'Open', ''));
+    assets.push(a('Hospitality room', 'Hospitality', 'Standard', 1, 'Open', 'Coaches and officials'));
+    assets.push(a('Scoreboard logos', 'Scoreboard end', 'Marquee', 1, 'Facility', 'Facility controls scoreboard sponsors'));
+    var tiers = [{ name: 'Marquee', low: 2500, high: 5000 }, { name: 'Prominent', low: 750, high: 1500 }, { name: 'Standard', low: 400, high: 800 }, { name: 'Programmatic', low: 150, high: 400 }];
+    var v = { id: uid('v'), name: 'Cooper Pool, BGSU', city: 'Bowling Green, OH', photos: [], room: 'bgsu', theme: 'bgsu' };
+    doc.venues.push(v);
+    doc.events.push({ id: uid('e'), name: '2027 MAC Swimming & Diving Championships', dates: 'Feb 24-27, 2027', venueId: v.id,
+      tiers: tiers, assets: assets, zoneCreative: {}, broadcast: { share: 0, inShowSec: 0, ceremonySec: 0, unitPrice: 0, shows: [], slots: [] } });
+    return true;
+  }
+  /* Saved copies: a frozen copy of an event, its venue and 3D model, and its artwork picks, kept as it stood.
+     Restoring makes a new event (and venue) from the copy, so the live event is never overwritten. */
+  function saveCopy(e, label) {
+    var v = doc.venues.filter(function (x) { return x.id === e.venueId; })[0] || null;
+    doc.saved = doc.saved || [];
+    var c = { id: uid('k'), name: label || e.name, savedAt: new Date().toISOString(), eventId: e.id,
+      event: JSON.parse(JSON.stringify(e)), venue: v ? JSON.parse(JSON.stringify(v)) : null };
+    doc.saved.push(c); return c;
+  }
+  function restoreCopy(c) {
+    var e = JSON.parse(JSON.stringify(c.event)); e.id = uid('e'); e.name = c.event.name + ' (from saved copy)';
+    if (c.venue) { var v = JSON.parse(JSON.stringify(c.venue)); v.id = uid('v'); v.name = c.venue.name + ' (from saved copy)'; doc.venues.push(v); e.venueId = v.id; }
+    doc.events.push(e); doc.activeEventId = e.id; ui.photoId = null; ui.zoneId = null; return e;
+  }
+  function ensureWinterSaved() {
+    if (doc.seeded && doc.seeded.wn2026) return false;
+    doc.seeded = doc.seeded || {}; doc.seeded.wn2026 = 1;
+    var e = doc.events.filter(function (x) { return /2026 Winter National/i.test(x.name); })[0];
+    if (!e) return true;
+    saveCopy(e, '2026 Winter National Championships, as run (COM Aquatics)');
+    return true;
+  }
+  function downloadCopy(c) { downloadText((c.name.replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '') || 'deckside-copy') + '.json', JSON.stringify(c, null, 2), 'application/json'); }
+  function applyTheme() { document.body.classList.toggle('dk-theme-bgsu', venue().theme === 'bgsu'); }
+
   function ev() { return doc.events.filter(function (e) { return e.id === doc.activeEventId; })[0] || doc.events[0]; }
   function venue() { var e = ev(); return doc.venues.filter(function (v) { return v.id === e.venueId; })[0] || doc.venues[0]; }
   function photo() { var v = venue(); return v.photos.filter(function (p) { return p.id === ui.photoId; })[0] || null; }
@@ -750,18 +812,42 @@
   function renderEventSel() {
     $('eventSel').innerHTML = doc.events.map(function (e) { return '<option value="' + e.id + '"' + (e.id === doc.activeEventId ? ' selected' : '') + '>' + esc(e.name) + '</option>'; }).join('');
   }
+  function savedListHtml() {
+    var list = (doc.saved || []).slice().reverse();
+    if (!list.length) return '<div class="dk-note wide">No saved copies yet.</div>';
+    return '<div class="wide dk-saved">' + list.map(function (c) {
+      var d = new Date(c.savedAt);
+      return '<div class="dk-saved-row" data-copy="' + esc(c.id) + '"><span><b>' + esc(c.name) + '</b><small>Saved ' + esc(d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })) + ' · ' + (c.event.assets || []).length + ' assets</small></span>' +
+        '<button class="dk-btn" data-act="restore">Open as new event</button><button class="dk-btn" data-act="download">Download</button></div>';
+    }).join('') + '</div>';
+  }
+  function wireSaved(ref) {
+    document.querySelectorAll('.usad-modal .dk-saved-row button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var id = b.closest('[data-copy]').dataset.copy, c = (doc.saved || []).filter(function (x) { return x.id === id; })[0];
+        if (!c) return;
+        if (b.dataset.act === 'download') { downloadCopy(c); return; }
+        var ne = restoreCopy(c); changed(); renderAll(); toast('Opened ' + ne.name + ' as its own event.');
+        if (ref && ref.close) ref.close();
+      });
+    });
+  }
   function eventSettings() {
     var e = ev(), v = venue();
     var html = '<div class="dk-form"><span>Event name</span><span></span><input id="evName" class="wide" value="' + esc(e.name) + '">' +
       '<span>Dates</span><span></span><input id="evDates" class="wide" value="' + esc(e.dates || '') + '">' +
       '<span>Venue</span><span></span><input id="evVenue" class="wide" value="' + esc(v.name) + '">' +
       '<b class="wide" style="margin-top:10px">Start another event</b><input id="evNew" class="wide" placeholder="New event name">' +
-      '<label class="dk-check wide"><input type="checkbox" id="evSameVenue" checked> Same venue and photos. Copies this event\'s assets and prices with everything set back to Open.</label></div>';
-    USAD.modal.open({ title: 'Event settings', contentHTML: html, buttons: [
+      '<label class="dk-check wide"><input type="checkbox" id="evSameVenue" checked> Same venue and photos. Copies this event\'s assets and prices with everything set back to Open.</label>' +
+      '<b class="wide" style="margin-top:10px">Saved copies</b>' +
+      '<label class="dk-check wide"><input type="checkbox" id="evSaveCopy"> Save a copy of this event as it stands now (inventory, sponsors, 3D venue and artwork)</label>' +
+      savedListHtml() + '</div>';
+    var dlgRef = USAD.modal.open({ title: 'Event settings', contentHTML: html, buttons: [
       { label: 'Cancel' },
       { label: 'Save', kind: 'primary', onClick: function (close, dlg) {
         var q = function (s) { return dlg.querySelector(s); };
         e.name = q('#evName').value.trim() || e.name; e.dates = q('#evDates').value.trim(); v.name = q('#evVenue').value.trim() || v.name;
+        if (q('#evSaveCopy').checked) { saveCopy(e); toast('Saved a copy of ' + e.name + '.'); }
         var nn = q('#evNew').value.trim();
         if (nn) {
           var copy = JSON.parse(JSON.stringify(e)); copy.id = uid('e'); copy.name = nn; copy.dates = ''; copy.zoneCreative = {}; copy.assetCreative = {};
@@ -773,6 +859,7 @@
         changed(); renderAll(); close();
       } }
     ] });
+    wireSaved(dlgRef);
   }
 
   /* ── wiring ──────────────────────────────────────────── */
@@ -786,7 +873,7 @@
     if (window.DECKSIDE3D) { if (t === 'model') window.DECKSIDE3D.show(); else window.DECKSIDE3D.hide(); }
     if (t === 'photos') { renderPhotoList().then(function () { renderZonePanel(); draw(); }); }
   }
-  function renderAll() { renderEventSel(); renderKpis(); showTab(ui.tab); }
+  function renderAll() { applyTheme(); renderEventSel(); renderKpis(); showTab(ui.tab); }
 
   function wire() {
     $('tabs').addEventListener('click', function (e) { var b = e.target.closest('[data-tab]'); if (b) showTab(b.dataset.tab); });
@@ -958,6 +1045,8 @@
     await idbOpen();
     await loadDoc();
     ensureLibrary();
+    var seededWn = ensureWinterSaved(), seededMac = ensureMac();
+    if (seededWn || seededMac) { saveLocal(); schedulePush(); }
     hist.last = JSON.stringify(doc);
     syncFiles();
     wire();
