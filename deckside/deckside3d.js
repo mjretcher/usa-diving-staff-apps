@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { RoomEnvironment } from './vendor/RoomEnvironment.js';
-import * as BG from './room-bgsu.js?v=202612171700';
+import * as BG from './room-bgsu.js?v=202612171900';
 
 const D = window.DECKSIDE;
 const $ = (id) => document.getElementById(id);
@@ -561,7 +561,18 @@ function wire() {
     let d = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
     const k = e.ctrlKey ? 0.012 : 0.003; zoomBy(Math.min(1.35, Math.max(0.74, Math.exp(d * k))));
   }, { passive: false, capture: true });
-  ['gesturestart', 'gesturechange'].forEach((t) => el.addEventListener(t, (e) => e.preventDefault()));
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach((t) => el.addEventListener(t, (e) => e.preventDefault()));
+  // Pinch on a touch screen. Three's own pinch is off because its wheel zoom is replaced above, so two fingers
+  // spreading or closing dolly here (the two-finger slide still comes from the orbit controls).
+  const tp = new Map(); let pinch0 = 0;
+  const spread = () => { const [a, b] = [...tp.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]); };
+  el.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'touch') return; tp.set(e.pointerId, [e.clientX, e.clientY]); if (tp.size === 2) pinch0 = spread(); }, true);
+  el.addEventListener('pointermove', (e) => {
+    if (!tp.has(e.pointerId)) return; tp.set(e.pointerId, [e.clientX, e.clientY]);
+    if (tp.size === 2 && pinch0 > 0) { const d = spread(); if (d > 0) { zoomBy(pinch0 / d); pinch0 = d; } }
+  }, true);
+  const lift = (e) => { tp.delete(e.pointerId); pinch0 = tp.size === 2 ? spread() : 0; };
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((t) => el.addEventListener(t, lift, true));
   $('m3Zoom').addEventListener('click', (e) => { const b = e.target.closest('[data-zoom]'); if (b) zoomBy(+b.dataset.zoom); });
   $('m3Full').addEventListener('click', () => { const st = $('m3Stage'), on = st.classList.toggle('dk-full'); document.body.classList.toggle('dk-noscroll', on); $('m3Full').textContent = on ? '✕' : '⤢'; $('m3Full').title = on ? 'Close full screen' : 'Full screen'; resize(); });
   $('m3ViewSel').addEventListener('change', (e) => goView(+e.target.value));
