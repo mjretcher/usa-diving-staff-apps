@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { RoomEnvironment } from './vendor/RoomEnvironment.js';
-import * as BG from './room-bgsu.js?v=202612170445';
+import * as BG from './room-bgsu.js?v=202612170640';
 
 const D = window.DECKSIDE;
 const $ = (id) => document.getElementById(id);
@@ -441,7 +441,7 @@ const COM_VIEWS = [
 const ROOMS = {
   com: { build: () => buildRoom(), signs: defaultSigns, migrate, views: COM_VIEWS, sun: { pos: [-10, 34, 24], target: [0, 0, 14], box: 34 }, addAt: { x: 0, z: 37, ry: Math.PI },
     inside: (p) => p.y < 13 && Math.abs(p.x) < 23 && p.z > -6.5 && p.z < 42.5, clampX: (x) => Math.max(-22, Math.min(22, x)), clampZ: (z) => Math.max(-6, Math.min(42, z)), addNote: 'Added at the near end of the pool.' },
-  bgsu: { build: () => BG.buildRoom(THREE, scene, canvasTex), signs: BG.defaultSigns, migrate: null, views: BG.VIEWS, sun: BG.SUN, addAt: BG.ADD_AT,
+  bgsu: { build: () => BG.buildRoom(THREE, scene, canvasTex), signs: BG.defaultSigns, migrate: BG.migrate, views: BG.VIEWS, sun: BG.SUN, addAt: BG.ADD_AT,
     inside: BG.inside, clampX: BG.clampX, clampZ: BG.clampZ, addNote: 'Added in front of the awards end.' }
 };
 const venueRoom = () => { const k = D.venue().room; return ROOMS[k] ? k : 'com'; };
