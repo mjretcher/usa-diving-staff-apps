@@ -275,7 +275,7 @@ export function buildRoom(THREE, scene, canvasTex) {
   plane(RW, H, cx, H / 2, Z1, 0, Math.PI, cream(RW / 2, H / 2));
   const banner = pic(1024, 256, (c, w, h) => { c.fillStyle = '#d9461b'; c.fillRect(0, 0, w, h); const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, 'rgba(255,255,255,0.08)'); gr.addColorStop(1, 'rgba(0,0,0,0.1)'); c.fillStyle = gr; c.fillRect(0, 0, w, h); c.fillStyle = '#fff4ea'; c.textAlign = 'center'; c.font = '500 66px Georgia, "Times New Roman", serif'; c.fillText('Bowling Green', w / 2, h * 0.43); c.fillText('State University', w / 2, h * 0.78); });
   // The "Bowling Green State University" sign is on the face of a soffit that juts out over the deck along the whole scoreboard wall, with downlights underneath.
-  { const sx = -6.0, sw = 19, sd = 2.6, sy = 8.4, sh = 4.4, sof = M(0xd9461b, { roughness: 0.8 }), under = M(0xf2f2ef, { roughness: 0.9 });
+  { const sx = 0, sw = 19, sd = 2.6, sy = 8.4, sh = 4.4, sof = M(0xd9461b, { roughness: 0.8 }), under = M(0xf2f2ef, { roughness: 0.9 });
     box(RW, sh, sd, cx, sy, Z1 - sd / 2, [sof, sof, sof, under, sof, sof], false);
     const face = pic(256, 64, (c, w, h) => { c.fillStyle = '#d9461b'; c.fillRect(0, 0, w, h); const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, 'rgba(255,255,255,0.08)'); gr.addColorStop(1, 'rgba(0,0,0,0.1)'); c.fillStyle = gr; c.fillRect(0, 0, w, h); });
     plane(RW, sh, cx, sy, Z1 - sd - 0.005, 0, Math.PI, face);

@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { RoomEnvironment } from './vendor/RoomEnvironment.js';
-import * as BG from './room-bgsu.js?v=202612171300';
+import * as BG from './room-bgsu.js?v=202612171400';
 
 const D = window.DECKSIDE;
 const $ = (id) => document.getElementById(id);
@@ -454,6 +454,10 @@ function setRoom() {
   $('m3Views').innerHTML = VIEWS_NOW().map((v, i) => '<button class="dk-btn small" data-view="' + i + '">' + v[0] + '</button>').join('');
   selId = null; return true;
 }
+function zoomBy(f) {
+  const off = new THREE.Vector3().subVectors(cam.position, controls.target), len = off.length();
+  off.setLength(Math.max(controls.minDistance, Math.min(controls.maxDistance, len * f))); cam.position.copy(controls.target).add(off); controls.update(); draw();
+}
 function goView(i) { const VIEWS = VIEWS_NOW(); cam.position.set(...VIEWS[i][1]); controls.target.set(...VIEWS[i][2]); controls.update(); document.querySelectorAll('#m3Views .dk-btn').forEach((b, k) => b.classList.toggle('on', k === i)); draw(); }
 
 /* ── side panel ───────────────────────────────────────── */
@@ -545,6 +549,15 @@ function wire() {
       const g = signs.children.filter((c) => c.userData.sid === dragS.s.id)[0]; if (g) g.position.set(dragS.s.x, dragS.s.y, dragS.s.z); draw(); return;
     }
     if (e.buttons) return; const id = pick(e); if (id !== hoverId) { hoverId = id; el.style.cursor = id ? (id === selId ? 'move' : 'pointer') : 'grab'; } });
+  // Zoom that works on a laptop trackpad: two-finger scroll and pinch (which browsers send as a ctrl-wheel) both dolly
+  // smoothly, a mouse wheel still steps, and the + / − buttons and the + / − keys zoom too.
+  el.addEventListener('wheel', (e) => {
+    e.preventDefault(); e.stopImmediatePropagation();
+    let d = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
+    const k = e.ctrlKey ? 0.012 : 0.003; zoomBy(Math.min(1.35, Math.max(0.74, Math.exp(d * k))));
+  }, { passive: false, capture: true });
+  ['gesturestart', 'gesturechange'].forEach((t) => el.addEventListener(t, (e) => e.preventDefault()));
+  $('m3Zoom').addEventListener('click', (e) => { const b = e.target.closest('[data-zoom]'); if (b) zoomBy(+b.dataset.zoom); });
   $('m3Views').addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (b) goView(+b.dataset.view); });
   $('m3Labels').addEventListener('change', buildSigns);
   $('m3AddSel').addEventListener('change', (e) => {
@@ -558,6 +571,7 @@ function wire() {
   const P = $('m3Panel');
   $('m3Tools').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.square) turn(0, true); else turn(+b.dataset.turn); });
   document.addEventListener('keydown', (e) => {
+    if (visible && !e.metaKey && !e.ctrlKey && !e.altKey && !(e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) && (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '_')) { zoomBy(e.key === '-' || e.key === '_' ? 1.2 : 0.83); e.preventDefault(); return; }
     if (!visible || !selId || e.metaKey || e.ctrlKey || e.altKey || (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))) return;
     const k = e.key, big = e.shiftKey ? 1 : 0.1;
     if (k === 'q' || k === 'Q' || k === '[') turn(e.shiftKey ? 5 : 45); else if (k === 'e' || k === 'E' || k === ']') turn(e.shiftKey ? -5 : -45);
@@ -607,7 +621,7 @@ function build() {
   sun = new THREE.DirectionalLight(0xffffff, 1.0); sun.position.set(-10, 34, 24); sun.target.position.set(0, 0, 14); sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096);
   Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 34, bottom: -34, near: 1, far: 90 }); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03; scene.add(sun); scene.add(sun.target);
   const fill = new THREE.DirectionalLight(0xffffff, 0.75); fill.position.set(6, 18, -4); fill.target.position.set(0, 4, 42); scene.add(fill); scene.add(fill.target);
-  controls = new OrbitControls(cam, R.domElement); controls.maxPolarAngle = Math.PI / 2 - 0.02; controls.minDistance = 3; controls.maxDistance = 110; controls.addEventListener('change', draw);
+  controls = new OrbitControls(cam, R.domElement); controls.maxPolarAngle = Math.PI / 2 - 0.02; controls.minDistance = 2; controls.maxDistance = 110; controls.enableZoom = false; controls.addEventListener('change', draw);
   wire(); setRoom(); built = true; return true;
 }
 
