@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { RoomEnvironment } from './vendor/RoomEnvironment.js';
-import * as BG from './room-bgsu.js?v=202612171900';
+import * as BG from './room-bgsu.js?v=202612172000';
 
 const D = window.DECKSIDE;
 const $ = (id) => document.getElementById(id);
@@ -463,6 +463,12 @@ function zoomBy(f) {
   const off = new THREE.Vector3().subVectors(cam.position, controls.target), len = off.length();
   off.setLength(Math.max(controls.minDistance, Math.min(controls.maxDistance, len * f))); cam.position.copy(controls.target).add(off); controls.update(); draw();
 }
+// Slide the camera and its target together by a screen-space drag, so the spot under the fingers stays under them.
+function panBy(dx, dy) {
+  const h = R.domElement.clientHeight || 1, k = 2 * cam.position.distanceTo(controls.target) * Math.tan(cam.fov * Math.PI / 360) / h;
+  cam.updateMatrix(); const right = new THREE.Vector3().setFromMatrixColumn(cam.matrix, 0), up = new THREE.Vector3().setFromMatrixColumn(cam.matrix, 1);
+  const off = right.multiplyScalar(-dx * k).add(up.multiplyScalar(dy * k)); cam.position.add(off); controls.target.add(off); controls.update(); draw();
+}
 function goView(i) { const VIEWS = VIEWS_NOW(); cam.position.set(...VIEWS[i][1]); controls.target.set(...VIEWS[i][2]); controls.update(); document.querySelectorAll('#m3Views .dk-btn').forEach((b, k) => { b.classList.toggle('on', k === i); if (k === i && PHONE() && b.scrollIntoView) b.scrollIntoView({ block: 'nearest', inline: 'center' }); }); $('m3ViewSel').value = i; draw(); }
 
 /* ── side panel ───────────────────────────────────────── */
@@ -530,20 +536,21 @@ async function setArt(id, file) {
 }
 
 function wire() {
-  const el = R.domElement; let down = null;
+  const el = R.domElement; let down = null; const tp = new Map(); let multi = false;
   let dragS = null; const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit = new THREE.Vector3(), grab = new THREE.Vector3();
   const floorPt = (e, y) => { const r = el.getBoundingClientRect(); ndc.set((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); ray.setFromCamera(ndc, cam); plane.constant = -y; return ray.ray.intersectPlane(plane, hit); };
   el.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'touch' && tp.size > 1) return;   // a second finger is a pinch or slide, never a sign drag
     down = [e.clientX, e.clientY];
     const id = pick(e); if (!id) return;
-    if (id !== selId) { select(id); if (e.pointerType === 'touch') return; }
+    if (id !== selId) { if (e.pointerType === 'touch') return; select(id); }   // on touch a tap (on finger up) picks a sign
     const s = signById(id);
     if (e.shiftKey) { dragS = { s, moved: false, rot: true, ry0: s.ry || 0 }; controls.enabled = false; el.setPointerCapture(e.pointerId); }
     else if (floorPt(e, s.y)) { dragS = { s, moved: false }; grab.set(hit.x - s.x, 0, hit.z - s.z); controls.enabled = false; el.setPointerCapture(e.pointerId); }
   });
   el.addEventListener('pointerup', (e) => {
     if (dragS) { controls.enabled = true; const mv = dragS.moved; dragS = null; if (mv) { D.changed(); renderPanel(); } return; }
-    if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return; const id = pick(e); if (id !== selId) select(id);
+    if (!down || multi || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > (e.pointerType === 'touch' ? 10 : 5)) return; const id = pick(e); if (id !== selId) select(id);
   });
   el.addEventListener('pointermove', (e) => {
     if (dragS) {
@@ -562,17 +569,21 @@ function wire() {
     const k = e.ctrlKey ? 0.012 : 0.003; zoomBy(Math.min(1.35, Math.max(0.74, Math.exp(d * k))));
   }, { passive: false, capture: true });
   ['gesturestart', 'gesturechange', 'gestureend'].forEach((t) => el.addEventListener(t, (e) => e.preventDefault()));
-  // Pinch on a touch screen. Three's own pinch is off because its wheel zoom is replaced above, so two fingers
-  // spreading or closing dolly here (the two-finger slide still comes from the orbit controls).
-  const tp = new Map(); let pinch0 = 0;
-  const spread = () => { const [a, b] = [...tp.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]); };
-  el.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'touch') return; tp.set(e.pointerId, [e.clientX, e.clientY]); if (tp.size === 2) pinch0 = spread(); }, true);
+  // Two fingers on a touch screen: spread or close to zoom, move together to slide the view. This is done here
+  // rather than by the orbit controls (their two-finger mode is off), so it works the same wherever the fingers land.
+  let pinch0 = 0, mid0 = null;
+  const two = () => { const [a, b] = [...tp.values()]; return { d: Math.hypot(a[0] - b[0], a[1] - b[1]), m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] }; };
+  const startTwo = () => { const g = two(); pinch0 = g.d; mid0 = g.m; multi = true;
+    if (dragS) { const mv = dragS.moved; dragS = null; controls.enabled = true; if (mv) { D.changed(); renderPanel(); } } };
+  el.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'touch') return; if (!tp.size) multi = false; tp.set(e.pointerId, [e.clientX, e.clientY]); if (tp.size === 2) startTwo(); }, true);
   el.addEventListener('pointermove', (e) => {
     if (!tp.has(e.pointerId)) return; tp.set(e.pointerId, [e.clientX, e.clientY]);
-    if (tp.size === 2 && pinch0 > 0) { const d = spread(); if (d > 0) { zoomBy(pinch0 / d); pinch0 = d; } }
+    if (tp.size !== 2 || !mid0) return; const g = two();
+    if (g.d > 0 && pinch0 > 0) zoomBy(pinch0 / g.d);
+    panBy(g.m[0] - mid0[0], g.m[1] - mid0[1]); pinch0 = g.d; mid0 = g.m;
   }, true);
-  const lift = (e) => { tp.delete(e.pointerId); pinch0 = tp.size === 2 ? spread() : 0; };
-  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((t) => el.addEventListener(t, lift, true));
+  const lift = (e) => { if (!tp.delete(e.pointerId)) return; if (tp.size === 2) startTwo(); else mid0 = null; };
+  ['pointerup', 'pointercancel'].forEach((t) => el.addEventListener(t, lift, true));
   $('m3Zoom').addEventListener('click', (e) => { const b = e.target.closest('[data-zoom]'); if (b) zoomBy(+b.dataset.zoom); });
   $('m3Full').addEventListener('click', () => { const st = $('m3Stage'), on = st.classList.toggle('dk-full'); document.body.classList.toggle('dk-noscroll', on); $('m3Full').textContent = on ? '✕' : '⤢'; $('m3Full').title = on ? 'Close full screen' : 'Full screen'; resize(); });
   $('m3ViewSel').addEventListener('change', (e) => goView(+e.target.value));
@@ -639,7 +650,7 @@ function build() {
   sun = new THREE.DirectionalLight(0xffffff, 1.0); sun.position.set(-10, 34, 24); sun.target.position.set(0, 0, 14); sun.castShadow = true; sun.shadow.mapSize.set(TOUCH ? 2048 : 4096, TOUCH ? 2048 : 4096);
   Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 34, bottom: -34, near: 1, far: 90 }); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03; scene.add(sun); scene.add(sun.target);
   const fill = new THREE.DirectionalLight(0xffffff, 0.75); fill.position.set(6, 18, -4); fill.target.position.set(0, 4, 42); scene.add(fill); scene.add(fill.target);
-  controls = new OrbitControls(cam, R.domElement); controls.maxPolarAngle = Math.PI / 2 - 0.02; controls.minDistance = 2; controls.maxDistance = 110; controls.enableZoom = false; controls.addEventListener('change', draw);
+  controls = new OrbitControls(cam, R.domElement); controls.maxPolarAngle = Math.PI / 2 - 0.02; controls.minDistance = 2; controls.maxDistance = 110; controls.enableZoom = false; controls.touches.TWO = -1; controls.addEventListener('change', draw);
   wire(); setRoom(); built = true; return true;
 }
 

@@ -174,5 +174,7 @@ body.dk-noscroll { overflow: hidden; }
   #tab-model .dk-addsel { flex: 1 1 100%; min-width: 0; order: 5; }
   .dk-stage3d { min-height: 320px; }
   .dk-zoom .dk-btn { width: 42px; height: 42px; }
-  .dk-tools { font-size: 12px; } .dk-tools span { display: none; }
+  .dk-tools { font-size: 12px; flex-wrap: nowrap; overflow-x: auto; } .dk-tools .dk-btn { flex: none; } .dk-tools span { display: none; }
 }
+.dk-stage3d.dk-full .dk-tools { top: 58px; left: 10px; max-width: calc(100% - 20px); }
+@media (max-width: 700px) { .dk-stage3d:not(.dk-full) .dk-tools { top: 8px; left: 8px; } }
