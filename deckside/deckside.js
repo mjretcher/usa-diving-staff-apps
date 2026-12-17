@@ -111,7 +111,6 @@
     assets.push(a('Stands-end wall banner 2', 'Stands end', 'Standard', 1, 'Open', ''));
     for (var i = 1; i <= 8; i++) assets.push(a('Deck frame sign ' + i, i <= 4 ? 'Pool deck, stands end' : 'Pool deck, scoreboard end', 'Programmatic', 1, 'Open', ''));
     assets.push(a('Scoring table front', 'Scoring table', 'Programmatic', 1, 'Open', ''));
-    assets.push(a('Media wall by the scoring table', 'Stands end', 'Prominent', 1, 'Open', 'Interviews and photos with the MAC logo'));
     assets.push(a('Welcome arch at the team entrance', 'Team entrance', 'Prominent', 1, 'Open', 'East entrance, where teams come in'));
     assets.push(a('Athlete walk-out arch', 'Scoreboard-end deck', 'Prominent', 1, 'Open', 'Intros: teams walk out here'));
     assets.push(a('Awards ceremony', 'Awards', 'Prominent', 1, 'Open', 'PA mentions and ceremony visibility'));
@@ -150,6 +149,16 @@
     return true;
   }
   function downloadCopy(c) { downloadText((c.name.replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '') || 'deckside-copy') + '.json', JSON.stringify(c, null, 2), 'application/json'); }
+  // Dec 17 2026: Mike dropped the media wall from the MAC layout. Remove its inventory row if nothing was sold on it.
+  function dropMacMediaWall() {
+    if (doc.seeded && doc.seeded.macNoMedia) return false;
+    doc.seeded = doc.seeded || {}; doc.seeded.macNoMedia = 1;
+    doc.events.forEach(function (e) {
+      if (!/MAC Swimming/.test(e.name)) return;
+      e.assets = e.assets.filter(function (x) { return !(x.name === 'Media wall by the scoring table' && !x.sponsor && x.status === 'Open'); });
+    });
+    return true;
+  }
   function applyTheme() { document.body.classList.toggle('dk-theme-bgsu', venue().theme === 'bgsu'); }
 
   function ev() { return doc.events.filter(function (e) { return e.id === doc.activeEventId; })[0] || doc.events[0]; }
@@ -1045,8 +1054,8 @@
     await idbOpen();
     await loadDoc();
     ensureLibrary();
-    var seededWn = ensureWinterSaved(), seededMac = ensureMac();
-    if (seededWn || seededMac) { saveLocal(); schedulePush(); }
+    var seededWn = ensureWinterSaved(), seededMac = ensureMac(), droppedMedia = dropMacMediaWall();
+    if (seededWn || seededMac || droppedMedia) { saveLocal(); schedulePush(); }
     hist.last = JSON.stringify(doc);
     syncFiles();
     wire();
