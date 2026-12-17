@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { RoomEnvironment } from './vendor/RoomEnvironment.js';
-import * as BG from './room-bgsu.js?v=202612170330';
+import * as BG from './room-bgsu.js?v=202612170445';
 
 const D = window.DECKSIDE;
 const $ = (id) => document.getElementById(id);

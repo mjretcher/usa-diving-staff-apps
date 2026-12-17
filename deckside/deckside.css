@@ -150,3 +150,11 @@ body.dk-theme-bgsu .dk-stage { background: #26140b; }
 body.dk-theme-bgsu .dk-btn:hover { border-color: #fe5000; color: #c2410c; }
 body.dk-theme-bgsu .dk-btn.primary { background: #fe5000; border-color: #fe5000; }
 body.dk-theme-bgsu .dk-btn.primary:hover { background: #d94400; color: #fff; }
+
+/* Saved copies list in Event settings */
+.dk-saved { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow: auto; }
+.dk-saved-row { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border: 1px solid var(--line, #dde3ea); border-radius: 8px; }
+.dk-saved-row > span { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.dk-saved-row small { color: var(--ink-2); font-size: 11px; }
+.dk-saved-row .dk-btn { padding: 4px 8px; font-size: 12px; }
+.dk-form .dk-check input { width: auto; flex: none; }
