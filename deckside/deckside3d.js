@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { RoomEnvironment } from './vendor/RoomEnvironment.js';
-import * as BG from './room-bgsu.js?v=202612171400';
+import * as BG from './room-bgsu.js?v=202612171700';
 
 const D = window.DECKSIDE;
 const $ = (id) => document.getElementById(id);
@@ -426,7 +426,11 @@ async function buildSigns() {
 /* ── rendering and picking ────────────────────────────── */
 function inside() { return ROOMS[roomKey || 'com'].inside(cam.position); }
 function draw() { if (!visible || needs) return; needs = true; requestAnimationFrame(() => { needs = false; if (!R) return; room.userData.roof.visible = inside(); R.render(scene, cam); }); }
-function resize() { const st = $('m3Stage'), h = Math.max(420, Math.min(window.innerHeight - 210, 900)); st.style.height = h + 'px'; if (window.innerWidth > 1000) $('m3Panel').style.height = (h + st.previousElementSibling.offsetHeight) + 'px'; else $('m3Panel').style.height = ''; const w = st.clientWidth; R.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); draw(); }
+const TOUCH = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+const PHONE = () => window.innerWidth <= 700;
+function resize() { const st = $('m3Stage'), full = st.classList.contains('dk-full'), h = full ? window.innerHeight : PHONE() ? Math.max(320, Math.round(window.innerHeight * 0.66)) : Math.max(420, Math.min(window.innerHeight - 210, 900)); st.style.height = full ? '' : h + 'px'; if (window.innerWidth > 1000) $('m3Panel').style.height = (h + st.previousElementSibling.offsetHeight) + 'px'; else $('m3Panel').style.height = ''; const w = st.clientWidth; R.setSize(w, h, false); cam.aspect = w / h; cam.fov = fovFor(cam.aspect); cam.updateProjectionMatrix(); draw(); }
+// The views are framed for a wide screen. On a tall phone screen, open the lens up so the sides of each view stay in the picture.
+function fovFor(a) { const t = Math.tan(20 * Math.PI / 180) * 1.35 / a; return a >= 1.35 ? 40 : Math.min(78, 2 * Math.atan(t) * 180 / Math.PI); }
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
 function pick(e) {
   const r = R.domElement.getBoundingClientRect(); ndc.set((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
@@ -451,6 +455,7 @@ function setRoom() {
   if (room) { scene.remove(room); room.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) [].concat(o.material).forEach((m) => { if (m.map) m.map.dispose(); m.dispose(); }); }); }
   roomKey = k; const rm = ROOMS[k]; room = rm.build();
   if (sun) { sun.position.set(...rm.sun.pos); sun.target.position.set(...rm.sun.target); const b = rm.sun.box; Object.assign(sun.shadow.camera, { left: -b, right: b, top: b, bottom: -b, far: 120 }); sun.shadow.camera.updateProjectionMatrix(); }
+  $('m3ViewSel').innerHTML = VIEWS_NOW().map((v, i) => '<option value="' + i + '">' + v[0] + '</option>').join('');
   $('m3Views').innerHTML = VIEWS_NOW().map((v, i) => '<button class="dk-btn small" data-view="' + i + '">' + v[0] + '</button>').join('');
   selId = null; return true;
 }
@@ -458,13 +463,13 @@ function zoomBy(f) {
   const off = new THREE.Vector3().subVectors(cam.position, controls.target), len = off.length();
   off.setLength(Math.max(controls.minDistance, Math.min(controls.maxDistance, len * f))); cam.position.copy(controls.target).add(off); controls.update(); draw();
 }
-function goView(i) { const VIEWS = VIEWS_NOW(); cam.position.set(...VIEWS[i][1]); controls.target.set(...VIEWS[i][2]); controls.update(); document.querySelectorAll('#m3Views .dk-btn').forEach((b, k) => b.classList.toggle('on', k === i)); draw(); }
+function goView(i) { const VIEWS = VIEWS_NOW(); cam.position.set(...VIEWS[i][1]); controls.target.set(...VIEWS[i][2]); controls.update(); document.querySelectorAll('#m3Views .dk-btn').forEach((b, k) => { b.classList.toggle('on', k === i); if (k === i && PHONE() && b.scrollIntoView) b.scrollIntoView({ block: 'nearest', inline: 'center' }); }); $('m3ViewSel').value = i; draw(); }
 
 /* ── side panel ───────────────────────────────────────── */
 function renderPanel() {
   const box = $('m3Panel'), e = D.ev(), s = signById(selId), esc = D.esc;
   if (!s) {
-    box.innerHTML = '<h3>Signs in this venue</h3><p>Drag any sign to move it. Click it to edit it, and use the turn buttons that appear over the model. Drop a picture onto a sign to see the artwork in place. Drag empty space to turn the room, scroll to zoom.</p><div class="dk-zlist">' +
+    box.innerHTML = '<h3>Signs in this venue</h3><p>Drag any sign to move it. Click it to edit it, and use the turn buttons that appear over the model. Drop a picture onto a sign to see the artwork in place. ' + (TOUCH ? 'On a phone, drag with one finger to turn the room, pinch to zoom, and drag with two fingers to slide. Tap a sign to pick it, then drag it to move it.' : 'Drag empty space to turn the room, scroll or pinch to zoom.') + '</p><div class="dk-zlist">' +
       model().signs.map((x) => { const a = D.assetById(x.assetId); if (x.kind === 'bleacher') return '<button data-sid="' + x.id + '"><span>' + esc((x.label || 'Team') + ' seating') + '</span><span class="dk-pill Comped">Team</span></button>'; return '<button data-sid="' + x.id + '"><span>' + esc(x.label || (a ? a.name : x.name)) + '</span><span class="dk-pill ' + (a ? a.status : 'Open') + '">' + (a ? a.status : 'Not linked') + '</span></button>'; }).join('') + '</div>';
     return;
   }
@@ -531,7 +536,7 @@ function wire() {
   el.addEventListener('pointerdown', (e) => {
     down = [e.clientX, e.clientY];
     const id = pick(e); if (!id) return;
-    if (id !== selId) select(id);
+    if (id !== selId) { select(id); if (e.pointerType === 'touch') return; }
     const s = signById(id);
     if (e.shiftKey) { dragS = { s, moved: false, rot: true, ry0: s.ry || 0 }; controls.enabled = false; el.setPointerCapture(e.pointerId); }
     else if (floorPt(e, s.y)) { dragS = { s, moved: false }; grab.set(hit.x - s.x, 0, hit.z - s.z); controls.enabled = false; el.setPointerCapture(e.pointerId); }
@@ -558,6 +563,8 @@ function wire() {
   }, { passive: false, capture: true });
   ['gesturestart', 'gesturechange'].forEach((t) => el.addEventListener(t, (e) => e.preventDefault()));
   $('m3Zoom').addEventListener('click', (e) => { const b = e.target.closest('[data-zoom]'); if (b) zoomBy(+b.dataset.zoom); });
+  $('m3Full').addEventListener('click', () => { const st = $('m3Stage'), on = st.classList.toggle('dk-full'); document.body.classList.toggle('dk-noscroll', on); $('m3Full').textContent = on ? '✕' : '⤢'; $('m3Full').title = on ? 'Close full screen' : 'Full screen'; resize(); });
+  $('m3ViewSel').addEventListener('change', (e) => goView(+e.target.value));
   $('m3Views').addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (b) goView(+b.dataset.view); });
   $('m3Labels').addEventListener('change', buildSigns);
   $('m3AddSel').addEventListener('change', (e) => {
@@ -612,13 +619,13 @@ function wire() {
 function build() {
   try { R = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); }
   catch (e) { $('m3Msg').textContent = 'This browser could not start the 3D view.'; return false; }
-  R.setPixelRatio(Math.min(2, window.devicePixelRatio || 1)); R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap; R.outputColorSpace = THREE.SRGBColorSpace; R.toneMapping = THREE.NoToneMapping;
+  R.setPixelRatio(Math.min(TOUCH ? 1.75 : 2, window.devicePixelRatio || 1)); R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap; R.outputColorSpace = THREE.SRGBColorSpace; R.toneMapping = THREE.NoToneMapping;
   $('m3Msg').remove(); $('m3Stage').appendChild(R.domElement);
   scene = new THREE.Scene(); scene.background = new THREE.Color(0xdfe5ef);
   const pm = new THREE.PMREMGenerator(R); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; pm.dispose();
   cam = new THREE.PerspectiveCamera(40, 1.6, 0.2, 400);
   scene.add(new THREE.HemisphereLight(0xffffff, 0xd5dbe6, 0.55));
-  sun = new THREE.DirectionalLight(0xffffff, 1.0); sun.position.set(-10, 34, 24); sun.target.position.set(0, 0, 14); sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096);
+  sun = new THREE.DirectionalLight(0xffffff, 1.0); sun.position.set(-10, 34, 24); sun.target.position.set(0, 0, 14); sun.castShadow = true; sun.shadow.mapSize.set(TOUCH ? 2048 : 4096, TOUCH ? 2048 : 4096);
   Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 34, bottom: -34, near: 1, far: 90 }); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03; scene.add(sun); scene.add(sun.target);
   const fill = new THREE.DirectionalLight(0xffffff, 0.75); fill.position.set(6, 18, -4); fill.target.position.set(0, 4, 42); scene.add(fill); scene.add(fill.target);
   controls = new OrbitControls(cam, R.domElement); controls.maxPolarAngle = Math.PI / 2 - 0.02; controls.minDistance = 2; controls.maxDistance = 110; controls.enableZoom = false; controls.addEventListener('change', draw);
@@ -627,8 +634,8 @@ function build() {
 
 window.DECKSIDE3D = {
   selected() { return signById(selId); },
-  show() { visible = true; if (!built && !build()) return; if (setRoom()) this._viewed = false; resize(); renderAddSel(); if (!this._viewed) { goView(0); this._viewed = true; } if (selId && !signById(selId)) selId = null; renderPanel(); buildSigns(); },
-  hide() { visible = false; },
+  show() { visible = true; document.body.classList.add('dk-on-model'); if (!built && !build()) return; if (setRoom()) this._viewed = false; resize(); renderAddSel(); if (!this._viewed) { goView(0); this._viewed = true; } if (selId && !signById(selId)) selId = null; renderPanel(); buildSigns(); },
+  hide() { visible = false; document.body.classList.remove('dk-on-model'); },
   drop(e, file) { const id = e.target === (R && R.domElement) ? pick(e) : (e.target.closest && e.target.closest('#m3Drop') ? selId : null); if (id) setArt(id, file); else D.toast('Drop the picture onto a sign in the model.'); },
   paste(file) { if (selId) setArt(selId, file); else D.toast('Click a sign first, then paste.'); },
   _screen(id) { const s = signById(id), v = new THREE.Vector3(s.x, s.y, s.z).project(cam), r = R.domElement.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; },
