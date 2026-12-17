@@ -96,7 +96,7 @@ export function defaultSigns() {
   // USA Diving's own displays, dressed with the MAC artwork (sizes from the Backdrop Source orders).
   s.push({ id: 'b_bd3', name: 'Backdrop behind 3m springboards', kind: 'wall', preset: 'cwave', w: 4.57, h: 2.26, plan: 'arc', d: 0.5, low: 0.81, x: -HW - 2.75, y: 4.05, z: Z3, ry: P / 2 });   // up on the 3 m stand behind the boards, as at Midland
   s.push({ id: 'b_bd1', name: 'Backdrop behind 1m springboards', kind: 'wall', preset: 'glide', w: 4.88, h: 2.44, plan: 'swave', d: 0.45, x: X0 + 0.7, y: 1.22, z: Z1M, ry: P / 2 });
-  // Awards: a big MAC shield drape under the scoreboard (as at the last two MACs), black pipe-and-drape either side,
+  // Awards: a big MAC shield drape under the scoreboard (as at the last two MACs),
   // and an eight-place tiered podium. Seen from the pool, left to right: 8, 6, 4, 2, 1, 3, 5, 7.
   s.push({ id: 'b_awards', name: 'Awards backdrop', kind: 'flat', w: 5.4, h: 2.7, x: 0, y: 1.35, z: Z1 - 0.7, ry: P });
   [['b_pod1', '1st place', 1], ['b_pod2', '2nd place', 2], ['b_pod3', '3rd place', 3]].forEach((q) => {
@@ -267,13 +267,16 @@ export function buildRoom(THREE, scene, canvasTex) {
   // ── scoreboard end (z = Z1): big orange banner, US flag, scoreboard, lights
   plane(RW, H, cx, H / 2, Z1, 0, Math.PI, cream(RW / 2, H / 2));
   const banner = pic(1024, 256, (c, w, h) => { c.fillStyle = '#d9461b'; c.fillRect(0, 0, w, h); const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, 'rgba(255,255,255,0.08)'); gr.addColorStop(1, 'rgba(0,0,0,0.1)'); c.fillStyle = gr; c.fillRect(0, 0, w, h); c.fillStyle = '#fff4ea'; c.textAlign = 'center'; c.font = '500 66px Georgia, "Times New Roman", serif'; c.fillText('Bowling Green', w / 2, h * 0.43); c.fillText('State University', w / 2, h * 0.78); });
-  plane(19, 4.4, -0.5, 8.4, Z1 - 0.05, 0, Math.PI, banner);
+  // The "Bowling Green State University" sign is the face of a soffit that juts out over the deck, toward the tower side, with downlights underneath.
+  { const sx = -6.0, sw = 19, sd = 2.6, sy = 8.4, sh = 4.4, sof = M(0xd9461b, { roughness: 0.8 }), under = M(0xf2f2ef, { roughness: 0.9 });
+    box(sw, sh, sd, sx, sy, Z1 - sd / 2, [sof, sof, sof, under, sof, sof], false);
+    plane(sw, sh, sx, sy, Z1 - sd - 0.01, 0, Math.PI, banner);
+    for (let i = 0; i < 6; i++) for (let j = 0; j < 2; j++) plane(0.35, 0.35, sx - sw / 2 + 1.6 + i * 3.15, sy - sh / 2 - 0.01, Z1 - 0.7 - j * 1.2, Math.PI / 2, 0, B(0xffffff)); }
   const sb = pic(512, 288, (c, w, h) => { c.fillStyle = '#0a0a0c'; c.fillRect(0, 0, w, h); c.fillStyle = '#ff3b2f'; c.textAlign = 'center'; c.font = '700 92px "JetBrains Mono", monospace'; c.fillText('2027 MAC', w / 2, h * 0.42); c.font = '600 40px "JetBrains Mono", monospace'; c.fillText('BGSU COOPER POOL', w / 2, h * 0.75); }, { emissiveIntensity: 0.9 });
   box(4.4, 2.5, 0.25, 0, 4.0, Z1 - 0.15, [black, black, black, black, sb, black]);
   const flag = pic(190, 100, (c, w, h) => { for (let i = 0; i < 13; i++) { c.fillStyle = i % 2 ? '#ffffff' : '#b22234'; c.fillRect(0, i * h / 13, w, h / 13 + 1); } c.fillStyle = '#3c3b6e'; c.fillRect(0, 0, w * 0.4, h * 7 / 13); c.fillStyle = '#fff'; for (let r = 0; r < 5; r++) for (let k = 0; k < 6; k++) c.fillRect(5 + k * 12, 5 + r * 10, 3, 3); });
-  plane(3.4, 1.8, 5.6, 4.2, Z1 - 0.05, 0, Math.PI, flag);
-  plane(1.1, 1.4, 9.4, 4.2, Z1 - 0.05, 0, Math.PI, M(0x1a1a1a)); plane(1.8, 1.4, -4.6, 4.2, Z1 - 0.05, 0, Math.PI, M(0xd9cfc4));
-  [-8, -3, 3, 8].forEach((x) => plane(0.5, 0.25, x, 6.0, Z1 - 0.06, 0, Math.PI, B(0xffffff)));
+  plane(3.4, 1.8, -4.4, 4.2, Z1 - 0.05, 0, Math.PI, flag);   // flag to the left of the scoreboard, seen from the pool
+  plane(1.1, 1.4, 9.4, 4.2, Z1 - 0.05, 0, Math.PI, M(0x1a1a1a)); plane(1.8, 1.4, 4.4, 4.2, Z1 - 0.05, 0, Math.PI, M(0xd9cfc4));
   box(0.9, 3.0, 0.9, X1 - 2.2, 4.6, Z1 - 0.5, M(0x2b2d30));
   // entrance doors at the balcony-side corner of the scoreboard end
   plane(2.6, 2.4, XB - 2.2, 1.2, Z1 - 0.04, 0, Math.PI, M(0x4a3a30));
@@ -325,16 +328,13 @@ export function buildRoom(THREE, scene, canvasTex) {
   plane(RW, H, cx, H / 2, ZR, 0, 0, M(0xf05a12, { roughness: 0.8 }));
   [X0 + 2.5, X1 - 2.5].forEach((x) => plane(4.9, H - 3.4, x, 3.4 + (H - 3.4) / 2, Z0 - 0.02, 0, 0, M(0xf05a12)));
 
-  // ── awards: eight-place tiered podium in MAC blue with white number cards, black pipe-and-drape either side of the shield drape
+  // ── awards: eight-place tiered podium in MAC blue with white number cards, the shield drape on a pipe frame behind
   { const blue = M(0x1f4fae, { roughness: 0.7 }), zc = Z1 - 1.95;
     PODIUM.forEach((t, k) => {
       box(t[1], t[2], 0.95, MX * t[0], t[2] / 2, zc, blue);
       if (k > 2) plane(0.36, 0.26, MX * t[0], Math.max(0.09, t[2] * 0.55), zc - 0.48, 0, Math.PI, pic(72, 52, (c, w, h) => { c.fillStyle = '#ffffff'; c.fillRect(0, 0, w, h); c.strokeStyle = '#111'; c.lineWidth = 3; c.strokeRect(2, 2, w - 4, h - 4); c.fillStyle = '#111'; c.textAlign = 'center'; c.font = '800 38px Arial'; c.fillText(String(k + 1), w / 2, 40); }));
     });
-    const drape = M(0x0d0d0f, { roughness: 1 }), pipe = M(0xb8bcc2, { metalness: 0.6, roughness: 0.35 });
-    [[4.6, 9.2], [-4.6, -9.2]].forEach((q) => { const w = Math.abs(q[1] - q[0]), x = (q[0] + q[1]) / 2;
-      box(w, 2.45, 0.04, x, 1.25, Z1 - 0.75, drape, false); box(w, 0.04, 0.04, x, 2.48, Z1 - 0.75, pipe, false);
-      [q[0], q[1]].forEach((px) => cyl(0.025, 2.5, px, 1.25, Z1 - 0.75, pipe)); });
+    const pipe = M(0xb8bcc2, { metalness: 0.6, roughness: 0.35 });
     box(0.05, 2.75, 0.05, 2.72, 1.37, Z1 - 0.72, pipe, false); box(0.05, 2.75, 0.05, -2.72, 1.37, Z1 - 0.72, pipe, false); box(5.5, 0.05, 0.05, 0, 2.74, Z1 - 0.72, pipe, false); }
 
 
