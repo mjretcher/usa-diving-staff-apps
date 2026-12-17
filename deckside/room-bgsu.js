@@ -59,7 +59,7 @@ const VIEWS_RAW = [
   ['Podium', [0, 2.3, 43.2], [0, 1.5, 54]],
   ['Walk-out', [7.5, 2.4, 43], [15.8, 1.3, 51.6]],
   ['Main entrance', [2, 6, 20], [22.5, 5.5, 3]],
-  ['Operations stage', [6.4, 4.4, 6.6], [7.3, 0.9, -4.0]],
+  ['Operations stage', [5.0, 5.4, 9.5], [5.6, 0.9, -4.0]],
   ['From above', [1.5, 100, 20.6], [1.5, 0, 20.5]]
 ];
 export const VIEWS = VIEWS_RAW.map((v) => [v[0], [MX * v[1][0], v[1][1], v[1][2]], [MX * v[2][0], v[2][1], v[2][2]]]);
@@ -73,9 +73,9 @@ export const clampZ = (z) => Math.max(Z0 + 0.3, Math.min(Z1 - 0.3, z));
 const Z3 = 4.6, ZT = 11.8, Z1M = 19.4;
 const ZB0 = 10 * LANE, ZB1 = ZB0 + 1.2;     // bulkhead between the competition and warm-up pools
 // Operations stage (pre-mirror x range) and its worker spots, right to left as seen from the pool.
-const STAGE = [1.9, 12.6];
+const STAGE = [-1.6, 12.8];
 const STATIONS = [['ANNOUNCER', 'mic'], ['ANNOUNCER', 'mic'], ['DJ', 'dj'], ['SCOREBOARD 1', 'pc'], ['SCOREBOARD 2', 'pc'], ['DIVEMEETS 1', 'pc'], ['DIVEMEETS 2', 'pc'],
-  ['MEET MANAGER 1', 'pc'], ['MEET MANAGER 2', 'pc'], ['GEN 7 TIMING', 'gen7']];
+  ['MEET MANAGER 1', 'pc'], ['MEET MANAGER 2', 'pc'], ['GEN 7 TIMING', 'gen7'], ['OPEN SEAT', 'pc'], ['OPEN SEAT', 'pc']];
 // Podium places 1-8: [world x (+x is the left side seen from the pool), width, height]. 2nd is left of 1st, 3rd right.
 const PODIUM = [[0, 1.2, 0.75], [1.1, 1.0, 0.56], [-1.1, 1.0, 0.56], [2.1, 1.0, 0.42], [-2.1, 1.0, 0.42], [3.1, 1.0, 0.28], [-3.1, 1.0, 0.28], [4.1, 1.0, 0.16]];
 
@@ -90,13 +90,12 @@ export function defaultSigns() {
     f('b_rail3', 'Balcony rail banner 3', 6, 0.9, HW + 3.42, 3.95, 37, -P / 2),
     f('b_end1', 'Stands-end wall banner 1', 3.6, 1.4, -8.0, 2.75, Z0 + 0.06, 0),
     f('b_end2', 'Stands-end wall banner 2', 3.6, 1.4, 9.5, 2.75, Z0 + 0.06, 0),
-    f('b_tbl', 'Scoring table front', 4.2, 0.62, 7.25, 0.85, Z0 + 2.45, 0),
+    f('b_tbl', 'Scoring table front', 4.2, 0.62, 5.6, 0.85, Z0 + 2.45, 0),
     f('b_sb', 'Scoreboard logos', 4.4, 0.6, 0, 5.6, Z1 - 0.2, P)
   ];
   // USA Diving's own displays, dressed with the MAC artwork (sizes from the Backdrop Source orders).
   s.push({ id: 'b_bd3', name: 'Backdrop behind 3m springboards', kind: 'wall', preset: 'cwave', w: 4.57, h: 2.26, plan: 'arc', d: 0.5, low: 0.81, x: -HW - 2.75, y: 4.05, z: Z3, ry: P / 2 });   // up on the 3 m stand behind the boards, as at Midland
   s.push({ id: 'b_bd1', name: 'Backdrop behind 1m springboards', kind: 'wall', preset: 'glide', w: 4.88, h: 2.44, plan: 'swave', d: 0.45, x: X0 + 0.7, y: 1.22, z: Z1M, ry: P / 2 });
-  s.push({ id: 'b_media', name: 'Media wall by the scoring table', kind: 'wall', preset: 'ctmw', w: 5.94, h: 2.29, plan: 'arc', d: 0.9, x: -1.25, y: 1.15, z: Z0 + 1.1, ry: 0 });
   // Awards: a big MAC shield drape under the scoreboard (as at the last two MACs), black pipe-and-drape either side,
   // and an eight-place tiered podium. Seen from the pool, left to right: 8, 6, 4, 2, 1, 3, 5, 7.
   s.push({ id: 'b_awards', name: 'Awards backdrop', kind: 'flat', w: 5.4, h: 2.7, x: 0, y: 1.35, z: Z1 - 0.7, ry: P });
@@ -122,7 +121,7 @@ export function defaultSigns() {
 
 /* Models saved before Dec 17 2026: move the signs whose spots changed, if they are still where the first layout put them. */
 export function migrate(m) {
-  if ((m.bgv || 1) >= 3) return false;
+  if ((m.bgv || 1) >= 4) return false;
   const r2 = (n) => Math.round(n * 100) / 100, near = (a, b) => Math.abs(a - b) < 0.02;
   const was = { b_bd3: [X0 + 0.7, Z3], b_media: [[-6.5, Z0 + 1.1], [3.0, Z0 + 1.1]], b_end1: [[-6.5, Z0 + 0.06], [-7.6, Z0 + 0.06]], b_end2: [6.5, Z0 + 0.06], b_tbl: [[4.5, Z0 + 1.9], [9.5, Z0 + 2.0]],
     b_f1: [-10.6, Z0 + 1.0], b_f2: [-8.4, Z0 + 1.0], b_f3: [8.6, Z0 + 1.0], b_f4: [10.8, Z0 + 1.0],
@@ -136,7 +135,11 @@ export function migrate(m) {
     s.x = d.x; s.z = d.z; if (s.kind !== 'aframe' && s.kind !== 'bleacher') s.y = d.y; if (s.kind === 'bleacher') s.w = d.w;
     if (/^b_(pod|awards|sb|tbl)/.test(s.id)) { s.w = d.w; s.h = d.h; s.y = d.y; delete s.preset; }
   });
-  m.bgv = 3; return true;
+  // Mike asked for these outright (Dec 17), so they apply wherever the sign sits now.
+  const bd3 = m.signs.find((s) => s.id === 'b_bd3'); if (bd3 && now.b_bd3) Object.assign(bd3, { x: now.b_bd3.x, y: now.b_bd3.y, z: now.b_bd3.z, ry: now.b_bd3.ry });
+  const tb = m.signs.find((s) => s.id === 'b_tbl'); if (tb && now.b_tbl) Object.assign(tb, { x: now.b_tbl.x, y: now.b_tbl.y, z: now.b_tbl.z, w: now.b_tbl.w, h: now.b_tbl.h });
+  m.signs = m.signs.filter((s) => s.id !== 'b_media');
+  m.bgv = 4; return true;
 }
 
 /* ── the room ─────────────────────────────────────────── */
@@ -218,14 +221,13 @@ export function buildRoom(THREE, scene, canvasTex) {
   const rails = (x0, x1, y, z0, z1) => { [z0, z1].forEach((z) => { box(x1 - x0, 0.05, 0.05, (x0 + x1) / 2, y + 1.0, z, rail, false); box(x1 - x0, 0.04, 0.04, (x0 + x1) / 2, y + 0.55, z, rail, false); for (let x = x0; x <= x1 + 0.01; x += (x1 - x0) / 4) box(0.05, 1.0, 0.05, x, y + 0.5, z, rail, false); }); };
   // 3 m stand: one pedestal, two boards
   box(1.1, 2.7, 3.0, -HW - 1.9, 1.35, Z3, conc); box(3.0, 0.22, 3.4, -HW - 1.4, 2.8, Z3, conc); rails(-HW - 2.9, -HW - 0.2, 2.9, Z3 - 1.6, Z3 + 1.6);
-  board(-HW - 2.6, 3.02, Z3 - 0.85); board(-HW - 2.6, 3.02, Z3 + 0.85); ladder(-HW - 3.6, Z3, 3.0, 0.32);
+  board(-HW - 2.6, 3.02, Z3 - 0.85); board(-HW - 2.6, 3.02, Z3 + 0.85);
   // tower: one column with BGSU down its pool-facing side; 7.5 m platform toward the stands end, 5 m toward the scoreboard
   const colTex = pic(64, 512, (c, w, h) => { c.fillStyle = '#f3f3f0'; c.fillRect(0, 0, w, h); c.fillStyle = '#a3241b'; c.textAlign = 'center'; c.font = '800 54px Georgia, serif'; ['B', 'G', 'S', 'U'].forEach((l, i) => c.fillText(l, w / 2, 70 + i * 112)); });
   const col = new THREE.Mesh(new THREE.BoxGeometry(1.1, 7.0, 1.1), MX > 0 ? [colTex, conc, conc, conc, conc, conc] : [conc, colTex, conc, conc, conc, conc]); col.position.set(MX * (-HW - 2.0), 3.5, ZT); col.castShadow = true; col.receiveShadow = true; g.add(col);
   box(1.6, 0.5, 1.8, -HW - 2.0, 0.25, ZT, conc);
   const platform = (y, z, len) => { const x0 = -HW - 2.8, x1 = -HW + len - 2.8; box(x1 - x0, 0.3, 2.4, (x0 + x1) / 2, y - 0.15, z, conc); box(x1 - x0, 0.02, 2.4, (x0 + x1) / 2, y + 0.01, z, grip, false); rails(x0, x1 - 0.8, y, z - 1.18, z + 1.18); const strut = box(0.4, 0.4, 2.0, -HW - 1.2, y - 0.9, z, conc); strut.rotation.z = MX * -0.6; };
   platform(7.5, ZT - 1.25, 4.3); platform(5.0, ZT + 1.25, 4.1);
-  ladder(-HW - 3.7, ZT - 0.6, 7.6, 0.28); ladder(-HW - 3.5, ZT + 2.1, 5.1, 0.25);
   // 1 m stand: low pedestal, two boards, lift chair
   box(1.6, 0.85, 3.2, -HW - 1.8, 0.42, Z1M, conc); rails(-HW - 2.6, -HW - 1.0, 0.85, Z1M - 1.55, Z1M + 1.55);
   board(-HW - 2.4, 1.02, Z1M - 0.85); board(-HW - 2.4, 1.02, Z1M + 0.85);
@@ -289,16 +291,15 @@ export function buildRoom(THREE, scene, canvasTex) {
   box(1.5, 0.88, 0.08, -12.6, 3.0, Z0 + 0.05, black, false); plane(1.4, 0.78, -12.6, 3.0, Z0 + 0.095, 0, 0, M(0x2b5d8f, { emissive: 0x1d4a7a, emissiveIntensity: 0.5 }));
   door(-5.6); num(-5.6, 7);
   plane(0.85, 1.0, 5.6, 2.85, Z0 + 0.04, 0, 0, pic(110, 130, (c, w, h) => { c.fillStyle = '#ffffff'; c.fillRect(0, 0, w, h); c.fillStyle = '#fe5000'; c.textAlign = 'center'; c.font = '900 64px Georgia, serif'; c.fillText('BG', w / 2, 74); c.fillStyle = '#4f2c1d'; c.font = '700 11px Arial'; c.fillText('SWIMMING & DIVING', w / 2, 110); }));
-  door(13.2); num(13.2, 6);
   // operations stage at the balcony-side corner: four 8-ft tables with a chair and a computer at every worker spot.
   // Seen from the pool, right (pool-centre end) to left (corner), as Mike lays it out.
   { const sx0 = STAGE[0], sx1 = STAGE[1], sc = (sx0 + sx1) / 2, sw = sx1 - sx0, tz = Z0 + 2.05, cz = Z0 + 1.25;
     box(sw, 0.45, 2.7, sc, 0.225, Z0 + 1.38, M(0x1d1d1f, { roughness: 0.7 }));
     box(sw + 0.2, 0.05, 2.9, sc, 0.47, Z0 + 1.38, M(0x2c2c2e), false);
-    box(1.2, 0.06, 0.5, sx0 - 0.5, 0.25, Z0 + 2.2, rail, false); box(1.2, 0.06, 0.5, sx0 - 0.9, 0.12, Z0 + 2.2, rail, false);   // steps
+    box(0.4, 0.3, 1.2, sx0 - 0.2, 0.15, Z0 + 2.0, M(0x1d1d1f)); box(0.4, 0.15, 1.2, sx0 - 0.6, 0.075, Z0 + 2.0, M(0x1d1d1f));   // steps
     const top = M(0x6b6158, { roughness: 0.6 }), skirt = M(0x101012, { roughness: 0.9 }), dark = M(0x151618, { roughness: 0.5 }), screen = M(0x24486e, { emissive: 0x2a5f99, emissiveIntensity: 0.55 });
-    const T = 2.44, gap = (sw - 4 * T) / 5;
-    for (let k = 0; k < 4; k++) { const x = sx0 + gap + T / 2 + k * (T + gap); box(T, 0.04, 0.76, x, 1.21, tz, top); box(T, 0.66, 0.02, x, 0.87, tz + 0.37, skirt, false); }
+    const NT = 5, T = 2.44, gap = (sw - NT * T) / (NT + 1);
+    for (let k = 0; k < NT; k++) { const x = sx0 + gap + T / 2 + k * (T + gap); box(T, 0.04, 0.76, x, 1.21, tz, top); box(T, 0.66, 0.02, x, 0.87, tz + 0.37, skirt, false); }
     const seat = (x) => { const cm = M(0x1e1f22, { roughness: 0.6 }), lm = M(0xb8bcc2, { metalness: 0.6, roughness: 0.35 });
       box(0.46, 0.05, 0.46, x, 0.93, cz, cm); box(0.46, 0.44, 0.05, x, 1.18, cz - 0.22, cm);
       [[-0.19, -0.19], [-0.19, 0.19], [0.19, -0.19], [0.19, 0.19]].forEach((d) => box(0.03, 0.46, 0.03, x + d[0], 0.7, cz + d[1], lm, false)); };
@@ -317,15 +318,11 @@ export function buildRoom(THREE, scene, canvasTex) {
   // open deck along the wall where coaches stand to coach (no seating), with a pace clock and blue folding mats
   box(0.9, 0.36, 0.12, -8.3, 1.05, Z0 + 2.4, M(0x111111)); plane(0.8, 0.26, -8.3, 1.05, Z0 + 2.47, 0, 0, pic(128, 40, (c, w, h) => { c.fillStyle = '#111'; c.fillRect(0, 0, w, h); c.fillStyle = '#ff2a1a'; c.font = '700 32px monospace'; c.textAlign = 'center'; c.fillText('15:23', w / 2, 32); }));
   box(0.05, 0.85, 0.05, -8.3, 0.43, Z0 + 2.4, rail, false);
-  [-13.4, 13.9].forEach((x) => box(0.9, 1.6, 0.5, x, 0.8, Z0 + 0.4, M(0x27309a, { roughness: 0.7 })));
   const steps = 12, sd = (Z0 - ZR) / steps;
   for (let i = 0; i < steps; i++) { const y0 = 3.4 + i * 0.5; box(RW - 10, 0.5 + i * 0.5, sd, cx - 1, 3.4 + (0.5 + i * 0.5) / 2 - 0.25, Z0 - (i + 0.5) * sd, M(i % 2 ? 0x8c6a33 : 0x9a7638, { roughness: 0.55 })); box(RW - 10.4, 0.06, sd * 0.5, cx - 1, y0 + 0.28, Z0 - (i + 0.38) * sd, M(0xc99a4a, { roughness: 0.45 }), false); }
   box(RW - 9.6, 1.05, 0.08, cx - 1, 3.95, Z0 + 0.04, rail, false);
   [['SECTION 1', 7.5], ['CAMERAS', 3], ['SECTION 2', -1.5], ['SECTION 3', -6], ['SECTION 4', -10.5]].forEach((q, i) => plane(2.6, 0.32, MX * q[1], 4.7, Z0 + 0.05, 0, 0, placard(q[0])));
-  plane(2.6, 0.32, MX * 12, 6.9, Z0 - 4.5, 0, 0, placard('SECTION 5'));
   plane(RW, H, cx, H / 2, ZR, 0, 0, M(0xf05a12, { roughness: 0.8 }));
-  plane(6, 3.2, cx - 1, H - 2.6, ZR + 0.05, 0, 0, M(0x8c8a86, { roughness: 1 }));
-  plane(RW - 16, 1.0, cx + 2, 10.0, ZR + 0.07, 0, 0, pic(1024, 64, (c, w, h) => { c.fillStyle = '#e8590c'; c.fillRect(0, 0, w, h); c.fillStyle = '#ffffff'; c.font = '700 40px Arial'; c.textAlign = 'center'; c.fillText('bgsu.edu/recwell', w * 0.3, 46); c.fillText('BG', w * 0.85, 46); }));
   [X0 + 2.5, X1 - 2.5].forEach((x) => plane(4.9, H - 3.4, x, 3.4 + (H - 3.4) / 2, Z0 - 0.02, 0, 0, M(0xf05a12)));
 
   // ── awards: eight-place tiered podium in MAC blue with white number cards, black pipe-and-drape either side of the shield drape
