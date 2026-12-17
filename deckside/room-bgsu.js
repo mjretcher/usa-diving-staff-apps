@@ -59,6 +59,7 @@ const VIEWS_RAW = [
   ['Podium', [0, 2.3, 43.2], [0, 1.5, 54]],
   ['Walk-out', [7.5, 2.4, 43], [15.8, 1.3, 51.6]],
   ['Main entrance', [2, 6, 20], [22.5, 5.5, 3]],
+  ['Operations stage', [6.4, 4.4, 6.6], [7.3, 0.9, -4.0]],
   ['From above', [1.5, 100, 20.6], [1.5, 0, 20.5]]
 ];
 export const VIEWS = VIEWS_RAW.map((v) => [v[0], [MX * v[1][0], v[1][1], v[1][2]], [MX * v[2][0], v[2][1], v[2][2]]]);
@@ -71,6 +72,10 @@ export const clampZ = (z) => Math.max(Z0 + 0.3, Math.min(Z1 - 0.3, z));
 // Diving equipment along the tower wall (z positions read from the photos).
 const Z3 = 4.6, ZT = 11.8, Z1M = 19.4;
 const ZB0 = 10 * LANE, ZB1 = ZB0 + 1.2;     // bulkhead between the competition and warm-up pools
+// Operations stage (pre-mirror x range) and its worker spots, right to left as seen from the pool.
+const STAGE = [1.9, 12.6];
+const STATIONS = [['ANNOUNCER', 'mic'], ['ANNOUNCER', 'mic'], ['DJ', 'dj'], ['SCOREBOARD 1', 'pc'], ['SCOREBOARD 2', 'pc'], ['DIVEMEETS 1', 'pc'], ['DIVEMEETS 2', 'pc'],
+  ['MEET MANAGER 1', 'pc'], ['MEET MANAGER 2', 'pc'], ['GEN 7 TIMING', 'gen7']];
 // Podium places 1-8: [world x (+x is the left side seen from the pool), width, height]. 2nd is left of 1st, 3rd right.
 const PODIUM = [[0, 1.2, 0.75], [1.1, 1.0, 0.56], [-1.1, 1.0, 0.56], [2.1, 1.0, 0.42], [-2.1, 1.0, 0.42], [3.1, 1.0, 0.28], [-3.1, 1.0, 0.28], [4.1, 1.0, 0.16]];
 
@@ -83,15 +88,15 @@ export function defaultSigns() {
     f('b_rail1', 'Balcony rail banner 1', 6, 0.9, HW + 3.42, 3.95, 6, -P / 2),
     f('b_rail2', 'Balcony rail banner 2', 6, 0.9, HW + 3.42, 3.95, 17, -P / 2),
     f('b_rail3', 'Balcony rail banner 3', 6, 0.9, HW + 3.42, 3.95, 37, -P / 2),
-    f('b_end1', 'Stands-end wall banner 1', 3.6, 1.4, -7.6, 2.7, Z0 + 0.06, 0),
+    f('b_end1', 'Stands-end wall banner 1', 3.6, 1.4, -8.0, 2.75, Z0 + 0.06, 0),
     f('b_end2', 'Stands-end wall banner 2', 3.6, 1.4, 9.5, 2.75, Z0 + 0.06, 0),
-    f('b_tbl', 'Scoring table front', 4.2, 0.7, 9.5, 0.82, Z0 + 2.0, 0),
+    f('b_tbl', 'Scoring table front', 4.2, 0.62, 7.25, 0.85, Z0 + 2.45, 0),
     f('b_sb', 'Scoreboard logos', 4.4, 0.6, 0, 5.6, Z1 - 0.2, P)
   ];
   // USA Diving's own displays, dressed with the MAC artwork (sizes from the Backdrop Source orders).
   s.push({ id: 'b_bd3', name: 'Backdrop behind 3m springboards', kind: 'wall', preset: 'cwave', w: 4.57, h: 2.26, plan: 'arc', d: 0.5, low: 0.81, x: -HW - 2.75, y: 4.05, z: Z3, ry: P / 2 });   // up on the 3 m stand behind the boards, as at Midland
   s.push({ id: 'b_bd1', name: 'Backdrop behind 1m springboards', kind: 'wall', preset: 'glide', w: 4.88, h: 2.44, plan: 'swave', d: 0.45, x: X0 + 0.7, y: 1.22, z: Z1M, ry: P / 2 });
-  s.push({ id: 'b_media', name: 'Media wall by the scoring table', kind: 'wall', preset: 'ctmw', w: 5.94, h: 2.29, plan: 'arc', d: 0.9, x: 3.0, y: 1.15, z: Z0 + 1.1, ry: 0 });
+  s.push({ id: 'b_media', name: 'Media wall by the scoring table', kind: 'wall', preset: 'ctmw', w: 5.94, h: 2.29, plan: 'arc', d: 0.9, x: -1.25, y: 1.15, z: Z0 + 1.1, ry: 0 });
   // Awards: a big MAC shield drape under the scoreboard (as at the last two MACs), black pipe-and-drape either side,
   // and an eight-place tiered podium. Seen from the pool, left to right: 8, 6, 4, 2, 1, 3, 5, 7.
   s.push({ id: 'b_awards', name: 'Awards backdrop', kind: 'flat', w: 5.4, h: 2.7, x: 0, y: 1.35, z: Z1 - 0.7, ry: P });
@@ -117,20 +122,21 @@ export function defaultSigns() {
 
 /* Models saved before Dec 17 2026: move the signs whose spots changed, if they are still where the first layout put them. */
 export function migrate(m) {
-  if ((m.bgv || 1) >= 2) return false;
+  if ((m.bgv || 1) >= 3) return false;
   const r2 = (n) => Math.round(n * 100) / 100, near = (a, b) => Math.abs(a - b) < 0.02;
-  const was = { b_bd3: [X0 + 0.7, Z3], b_media: [-6.5, Z0 + 1.1], b_end1: [-6.5, Z0 + 0.06], b_end2: [6.5, Z0 + 0.06], b_tbl: [4.5, Z0 + 1.9],
+  const was = { b_bd3: [X0 + 0.7, Z3], b_media: [[-6.5, Z0 + 1.1], [3.0, Z0 + 1.1]], b_end1: [[-6.5, Z0 + 0.06], [-7.6, Z0 + 0.06]], b_end2: [6.5, Z0 + 0.06], b_tbl: [[4.5, Z0 + 1.9], [9.5, Z0 + 2.0]],
     b_f1: [-10.6, Z0 + 1.0], b_f2: [-8.4, Z0 + 1.0], b_f3: [8.6, Z0 + 1.0], b_f4: [10.8, Z0 + 1.0],
     b_awards: [0, Z1 - 0.9], b_sb: [0, Z1 - 0.3], b_pod1: [0, Z1 - 2.38], b_pod2: [1.0, Z1 - 2.38], b_pod3: [-1.0, Z1 - 2.38],
     b_team9: [HW + 2.6, ZB1 + 3.6], b_team8: [HW + 2.6, ZB1 + 9.0], b_team6: [HW + 2.6, ZB1 + 14.4], b_team5: [HW + 2.6, ZB1 + 19.8], b_team7: [HW + 5.0, ZB1 + 14.4] };
   const now = {}; defaultSigns().forEach((d) => { now[d.id] = d; });
   m.signs.forEach((s) => {
-    const w = was[s.id], d = now[s.id];
-    if (!w || !d || !near(s.x, r2(MX * w[0])) || !near(s.z, w[1])) return;
+    const w0 = was[s.id], d = now[s.id]; if (!w0 || !d) return;
+    const ws = Array.isArray(w0[0]) ? w0 : [w0];
+    if (!ws.some((w) => near(s.x, r2(MX * w[0])) && near(s.z, w[1]))) return;
     s.x = d.x; s.z = d.z; if (s.kind !== 'aframe' && s.kind !== 'bleacher') s.y = d.y; if (s.kind === 'bleacher') s.w = d.w;
-    if (/^b_(pod|awards|sb)/.test(s.id)) { s.w = d.w; s.h = d.h; s.y = d.y; delete s.preset; }
+    if (/^b_(pod|awards|sb|tbl)/.test(s.id)) { s.w = d.w; s.h = d.h; s.y = d.y; delete s.preset; }
   });
-  m.bgv = 2; return true;
+  m.bgv = 3; return true;
 }
 
 /* ── the room ─────────────────────────────────────────── */
@@ -281,15 +287,33 @@ export function buildRoom(THREE, scene, canvasTex) {
   win(-12.6, 1.8); door(-10.6); num(-10.6, 8);          // lifeguard office
   plane(0.42, 0.42, -12.6, 2.6, Z0 + 0.04, 0, 0, pic(64, 64, (c) => { c.fillStyle = '#fff'; c.fillRect(0, 0, 64, 64); c.fillStyle = '#d11'; c.fillRect(24, 8, 16, 48); c.fillRect(8, 24, 48, 16); }));
   box(1.5, 0.88, 0.08, -12.6, 3.0, Z0 + 0.05, black, false); plane(1.4, 0.78, -12.6, 3.0, Z0 + 0.095, 0, 0, M(0x2b5d8f, { emissive: 0x1d4a7a, emissiveIntensity: 0.5 }));
-  door(-4.3); num(-4.3, 7); win(-1.8, 1.5);
+  door(-5.6); num(-5.6, 7);
   plane(0.85, 1.0, 5.6, 2.85, Z0 + 0.04, 0, 0, pic(110, 130, (c, w, h) => { c.fillStyle = '#ffffff'; c.fillRect(0, 0, w, h); c.fillStyle = '#fe5000'; c.textAlign = 'center'; c.font = '900 64px Georgia, serif'; c.fillText('BG', w / 2, 74); c.fillStyle = '#4f2c1d'; c.font = '700 11px Arial'; c.fillText('SWIMMING & DIVING', w / 2, 110); }));
   door(13.2); num(13.2, 6);
-  // operations stage at the balcony-side corner: a black-skirted riser with the timing and scoring tables on it
-  box(5.6, 0.45, 2.7, 9.5, 0.225, Z0 + 1.38, M(0x1d1d1f, { roughness: 0.7 }));
-  box(5.8, 0.05, 2.9, 9.5, 0.47, Z0 + 1.38, M(0x2c2c2e), false);
-  [7.6, 9.5, 11.4].forEach((x) => { box(1.8, 0.05, 0.75, x, 1.2, Z0 + 1.55, M(0x6b6158)); [-0.8, 0.8].forEach((d) => box(0.04, 0.72, 0.04, x + d, 0.84, Z0 + 1.55, rail, false)); });
-  for (let x = 6.9; x < 12.3; x += 0.9) box(0.45, 0.9, 0.45, x, 0.92, Z0 + 0.75, M(0x18181a));
-  box(1.2, 0.06, 0.5, 6.4, 0.25, Z0 + 3.0, rail, false); box(1.2, 0.06, 0.5, 6.4, 0.12, Z0 + 3.35, rail, false);   // steps
+  // operations stage at the balcony-side corner: four 8-ft tables with a chair and a computer at every worker spot.
+  // Seen from the pool, right (pool-centre end) to left (corner), as Mike lays it out.
+  { const sx0 = STAGE[0], sx1 = STAGE[1], sc = (sx0 + sx1) / 2, sw = sx1 - sx0, tz = Z0 + 2.05, cz = Z0 + 1.25;
+    box(sw, 0.45, 2.7, sc, 0.225, Z0 + 1.38, M(0x1d1d1f, { roughness: 0.7 }));
+    box(sw + 0.2, 0.05, 2.9, sc, 0.47, Z0 + 1.38, M(0x2c2c2e), false);
+    box(1.2, 0.06, 0.5, sx0 - 0.5, 0.25, Z0 + 2.2, rail, false); box(1.2, 0.06, 0.5, sx0 - 0.9, 0.12, Z0 + 2.2, rail, false);   // steps
+    const top = M(0x6b6158, { roughness: 0.6 }), skirt = M(0x101012, { roughness: 0.9 }), dark = M(0x151618, { roughness: 0.5 }), screen = M(0x24486e, { emissive: 0x2a5f99, emissiveIntensity: 0.55 });
+    const T = 2.44, gap = (sw - 4 * T) / 5;
+    for (let k = 0; k < 4; k++) { const x = sx0 + gap + T / 2 + k * (T + gap); box(T, 0.04, 0.76, x, 1.21, tz, top); box(T, 0.66, 0.02, x, 0.87, tz + 0.37, skirt, false); }
+    const seat = (x) => { const cm = M(0x1e1f22, { roughness: 0.6 }), lm = M(0xb8bcc2, { metalness: 0.6, roughness: 0.35 });
+      box(0.46, 0.05, 0.46, x, 0.93, cz, cm); box(0.46, 0.44, 0.05, x, 1.18, cz - 0.22, cm);
+      [[-0.19, -0.19], [-0.19, 0.19], [0.19, -0.19], [0.19, 0.19]].forEach((d) => box(0.03, 0.46, 0.03, x + d[0], 0.7, cz + d[1], lm, false)); };
+    const laptop = (x) => { box(0.34, 0.02, 0.24, x, 1.24, tz + 0.05, dark, false); const l = box(0.34, 0.23, 0.015, x, 1.36, tz - 0.08, dark, false); l.rotation.x = -0.25; plane(0.31, 0.2, x, 1.36, tz - 0.07, -0.25, Math.PI, screen); };
+    const monitor = (x) => { box(0.5, 0.32, 0.03, x, 1.5, tz - 0.12, dark, false); box(0.04, 0.2, 0.04, x, 1.32, tz - 0.12, dark, false); plane(0.46, 0.28, x, 1.5, tz - 0.135, 0, Math.PI, screen); };
+    const tent = (x, txt) => plane(0.84, 0.17, x, 1.31, tz + 0.34, -0.35, 0, pic(256, 54, (c, w, h) => { c.fillStyle = '#ffffff'; c.fillRect(0, 0, w, h); c.fillStyle = '#2b170e'; c.textAlign = 'center'; c.font = 'bold 27px Arial'; c.fillText(txt, w / 2, 37); c.fillStyle = '#fe5000'; c.fillRect(0, h - 6, w, 6); }));
+    STATIONS.forEach((st, i) => {
+      const x = sx0 + gap + 0.5 + i * ((sw - 2 * gap - 1.0) / (STATIONS.length - 1));
+      seat(x); tent(x, st[0]);
+      if (st[1] === 'mic') { laptop(x); box(0.03, 0.3, 0.03, x + 0.22, 1.38, tz + 0.12, dark, false); cyl(0.04, 0.09, x + 0.22, 1.55, tz + 0.12, dark); }
+      else if (st[1] === 'dj') { box(0.6, 0.06, 0.34, x, 1.26, tz + 0.02, dark, false); [-0.16, 0.16].forEach((d) => cyl(0.1, 0.012, x + d, 1.3, tz + 0.02, M(0x333336))); laptop(x + 0.35); box(0.3, 0.55, 0.3, sx0 + 0.25, 0.75, Z0 + 0.45, dark); }
+      else if (st[1] === 'gen7') { box(0.55, 0.16, 0.36, x, 1.31, tz, M(0x2a2d33, { roughness: 0.5 })); plane(0.4, 0.08, x, 1.36, tz + 0.185, 0, 0, M(0x0a0a0a, { emissive: 0xff3b2f, emissiveIntensity: 0.6 })); monitor(x); }
+      else monitor(x);
+    });
+  }
   // open deck along the wall where coaches stand to coach (no seating), with a pace clock and blue folding mats
   box(0.9, 0.36, 0.12, -8.3, 1.05, Z0 + 2.4, M(0x111111)); plane(0.8, 0.26, -8.3, 1.05, Z0 + 2.47, 0, 0, pic(128, 40, (c, w, h) => { c.fillStyle = '#111'; c.fillRect(0, 0, w, h); c.fillStyle = '#ff2a1a'; c.font = '700 32px monospace'; c.textAlign = 'center'; c.fillText('15:23', w / 2, 32); }));
   box(0.05, 0.85, 0.05, -8.3, 0.43, Z0 + 2.4, rail, false);
