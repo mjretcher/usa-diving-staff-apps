@@ -5,10 +5,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { RoomEnvironment } from './vendor/RoomEnvironment.js';
+import * as BG from './room-bgsu.js?v=202612170330';
 
 const D = window.DECKSIDE;
 const $ = (id) => document.getElementById(id);
-let R, scene, cam, controls, signs, room, built = false, visible = false, selId = null, needs = false, hoverId = null;
+let R, scene, cam, controls, signs, room, roomKey = null, sun = null, built = false, visible = false, selId = null, needs = false, hoverId = null;
 const texCache = new Map();
 
 /* ── default signs for COM Aquatics ───────────────────── */
@@ -112,12 +113,13 @@ function migrate(m) {
 }
 function model() {
   const v = D.venue();
+  const rm = ROOMS[venueRoom()];
   if (!v.model || !v.model.signs) {
     const e = D.ev();
-    v.model = { v: 1, signs: defaultSigns().map((s) => { const a = e.assets.filter((x) => x.name === s.name)[0]; s.assetId = a ? a.id : ''; return s; }) };
-    migrate(v.model);
+    v.model = { v: 1, signs: rm.signs().map((s) => { const a = e.assets.filter((x) => x.name === s.name)[0]; s.assetId = a ? a.id : ''; return s; }) };
+    if (rm.migrate) rm.migrate(v.model);
     D.changed();
-  } else if (migrate(v.model)) D.changed();
+  } else if (rm.migrate && rm.migrate(v.model)) D.changed();
   return v.model;
 }
 const signById = (id) => model().signs.filter((s) => s.id === id)[0] || null;
@@ -154,6 +156,17 @@ function labelTex(sign, asset) {
     lines.forEach((l, i) => g.fillText(l, w / 2, top + i * fs * 1.18));
     let fs2 = fs * 0.7; g.font = `700 ${fs2}px Inter, Arial, sans-serif`; const sw = g.measureText(sub).width; if (sw > w * 0.86) { fs2 *= w * 0.86 / sw; g.font = `700 ${fs2}px Inter, Arial, sans-serif`; }
     g.fillStyle = col; g.fillText(sub, w / 2, top + lines.length * fs * 1.18 + fs2 * 0.25);
+  });
+}
+// A team seating banner: team colour, team name, nothing else (no marks).
+function teamTex(s) {
+  const bh = Math.min(0.6, s.h * 0.55), k = 300, w = Math.max(64, Math.round(s.w * k)), h = Math.max(32, Math.round(bh * k));
+  return canvasTex(w, h, (g) => {
+    g.fillStyle = s.color || '#4f2c1d'; g.fillRect(0, 0, w, h);
+    g.fillStyle = s.color2 || '#ffffff'; g.fillRect(0, h - h * 0.08, w, h * 0.08);
+    const name = (s.label || 'Team').toUpperCase(); g.textAlign = 'center'; g.textBaseline = 'middle';
+    let fs = h * 0.62; g.font = `800 ${fs}px "Barlow Condensed", Inter, Arial, sans-serif`; const tw = g.measureText(name).width; if (tw > w * 0.9) { fs *= w * 0.9 / tw; g.font = `800 ${fs}px "Barlow Condensed", Inter, Arial, sans-serif`; }
+    g.fillStyle = s.color2 || '#ffffff'; g.fillText(name, w / 2, h * 0.47);
   });
 }
 async function artTex(fileId) {
@@ -397,6 +410,13 @@ async function buildSigns() {
       const T = abox(s.w, head, cut(0, 1 - hv, 1, hv)); T.position.y = s.h / 2 - head / 2;
       [L, Rr, T].forEach((b) => grp.add(b));
       const hitBox = new THREE.Mesh(new THREE.BoxGeometry(s.w, s.h, dp), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })); hitBox.userData.sid = s.id; marks(hitBox, s.w, s.h, dp); grp.add(hitBox);
+    } else if (s.kind === 'bleacher') {
+      // Team seating: aluminium rows stepping up away from the pool, with the team's banner on the front rail.
+      const n = Math.max(1, s.rows || 3), dp = s.d || 2, rh = s.h / n, seat = new THREE.MeshStandardMaterial({ color: 0xc9ccd2, roughness: 0.45, metalness: 0.55 });
+      for (let i = 0; i < n; i++) { const st = tag(new THREE.Mesh(new THREE.BoxGeometry(s.w, rh * (i + 1), dp / n), seat)); st.position.set(0, -s.h / 2 + rh * (i + 1) / 2, dp / 2 - (i + 0.5) * dp / n); grp.add(st); }
+      const bt = art || teamTex(s); if (!art) trash.push(bt);
+      const bh = Math.min(0.6, s.h * 0.55), ban = tag(new THREE.Mesh(new THREE.PlaneGeometry(s.w, bh), faceMat(bt))); ban.position.set(0, -s.h / 2 + bh / 2 + 0.05, dp / 2 + 0.03); grp.add(ban);
+      const hitBox = new THREE.Mesh(new THREE.BoxGeometry(s.w, s.h, dp), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })); hitBox.userData.sid = s.id; marks(hitBox, s.w, s.h, dp); grp.add(hitBox);
     } else { const b = box(s.w, s.h, 0.05, tex); marks(b, s.w, s.h, 0.05); grp.add(b); }
     signs.add(grp);
   }
@@ -404,7 +424,7 @@ async function buildSigns() {
 }
 
 /* ── rendering and picking ────────────────────────────── */
-function inside() { const p = cam.position; return p.y < 13 && Math.abs(p.x) < 23 && p.z > -6.5 && p.z < 42.5; }
+function inside() { return ROOMS[roomKey || 'com'].inside(cam.position); }
 function draw() { if (!visible || needs) return; needs = true; requestAnimationFrame(() => { needs = false; if (!R) return; room.userData.roof.visible = inside(); R.render(scene, cam); }); }
 function resize() { const st = $('m3Stage'), h = Math.max(420, Math.min(window.innerHeight - 210, 900)); st.style.height = h + 'px'; if (window.innerWidth > 1000) $('m3Panel').style.height = (h + st.previousElementSibling.offsetHeight) + 'px'; else $('m3Panel').style.height = ''; const w = st.clientWidth; R.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); draw(); }
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
@@ -413,21 +433,47 @@ function pick(e) {
   ray.setFromCamera(ndc, cam); const hit = ray.intersectObjects(signs ? signs.children : [], true).filter((h) => h.object.isMesh)[0];
   return hit ? hit.object.userData.sid : null;
 }
-const VIEWS = [
+const COM_VIEWS = [
   ['Overview', [-33, 24, 50], [0, 2, 13]], ['Broadcast side', [-19.5, 6.2, 24], [1, 4, -1]], ['Deck level', [0, 1.7, 34], [0, 4.2, 0]],
   ['1m end', [14, 2.2, 11], [10, 1.5, -2]], ['Left deck', [-9, 1.8, 20], [-14.5, 0.6, 11]], ['Entrance', [9, 2.0, 27], [17.4, 1.3, 33.5]], ['Awards end', [0, 5.5, 14], [0, 3.2, 40]], ['Podium', [0.6, 1.5, 30.6], [0, 0.7, 36.4]], ['From above', [0, 62, 18.1], [0, 0, 18]]
 ];
-function goView(i) { cam.position.set(...VIEWS[i][1]); controls.target.set(...VIEWS[i][2]); controls.update(); document.querySelectorAll('#m3Views .dk-btn').forEach((b, k) => b.classList.toggle('on', k === i)); draw(); }
+/* ── venues: each room has its own geometry, starting signs, camera views and limits ── */
+const ROOMS = {
+  com: { build: () => buildRoom(), signs: defaultSigns, migrate, views: COM_VIEWS, sun: { pos: [-10, 34, 24], target: [0, 0, 14], box: 34 }, addAt: { x: 0, z: 37, ry: Math.PI },
+    inside: (p) => p.y < 13 && Math.abs(p.x) < 23 && p.z > -6.5 && p.z < 42.5, clampX: (x) => Math.max(-22, Math.min(22, x)), clampZ: (z) => Math.max(-6, Math.min(42, z)), addNote: 'Added at the near end of the pool.' },
+  bgsu: { build: () => BG.buildRoom(THREE, scene, canvasTex), signs: BG.defaultSigns, migrate: null, views: BG.VIEWS, sun: BG.SUN, addAt: BG.ADD_AT,
+    inside: BG.inside, clampX: BG.clampX, clampZ: BG.clampZ, addNote: 'Added in front of the awards end.' }
+};
+const venueRoom = () => { const k = D.venue().room; return ROOMS[k] ? k : 'com'; };
+const VIEWS_NOW = () => ROOMS[roomKey || 'com'].views;
+function setRoom() {
+  const k = venueRoom(); if (k === roomKey) return false;
+  if (room) { scene.remove(room); room.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) [].concat(o.material).forEach((m) => { if (m.map) m.map.dispose(); m.dispose(); }); }); }
+  roomKey = k; const rm = ROOMS[k]; room = rm.build();
+  if (sun) { sun.position.set(...rm.sun.pos); sun.target.position.set(...rm.sun.target); const b = rm.sun.box; Object.assign(sun.shadow.camera, { left: -b, right: b, top: b, bottom: -b, far: 120 }); sun.shadow.camera.updateProjectionMatrix(); }
+  $('m3Views').innerHTML = VIEWS_NOW().map((v, i) => '<button class="dk-btn small" data-view="' + i + '">' + v[0] + '</button>').join('');
+  selId = null; return true;
+}
+function goView(i) { const VIEWS = VIEWS_NOW(); cam.position.set(...VIEWS[i][1]); controls.target.set(...VIEWS[i][2]); controls.update(); document.querySelectorAll('#m3Views .dk-btn').forEach((b, k) => b.classList.toggle('on', k === i)); draw(); }
 
 /* ── side panel ───────────────────────────────────────── */
 function renderPanel() {
   const box = $('m3Panel'), e = D.ev(), s = signById(selId), esc = D.esc;
   if (!s) {
     box.innerHTML = '<h3>Signs in this venue</h3><p>Drag any sign to move it. Click it to edit it, and use the turn buttons that appear over the model. Drop a picture onto a sign to see the artwork in place. Drag empty space to turn the room, scroll to zoom.</p><div class="dk-zlist">' +
-      model().signs.map((x) => { const a = D.assetById(x.assetId); return '<button data-sid="' + x.id + '"><span>' + esc(x.label || (a ? a.name : x.name)) + '</span><span class="dk-pill ' + (a ? a.status : 'Open') + '">' + (a ? a.status : 'Not linked') + '</span></button>'; }).join('') + '</div>';
+      model().signs.map((x) => { const a = D.assetById(x.assetId); if (x.kind === 'bleacher') return '<button data-sid="' + x.id + '"><span>' + esc((x.label || 'Team') + ' seating') + '</span><span class="dk-pill Comped">Team</span></button>'; return '<button data-sid="' + x.id + '"><span>' + esc(x.label || (a ? a.name : x.name)) + '</span><span class="dk-pill ' + (a ? a.status : 'Open') + '">' + (a ? a.status : 'Not linked') + '</span></button>'; }).join('') + '</div>';
     return;
   }
   const a = D.assetById(s.assetId), fid = D.creativeOf(s), deg = Math.round((s.ry || 0) * 180 / Math.PI);
+  if (s.kind === 'bleacher') {
+    box.innerHTML = '<h3>Team seating</h3><p>A deck bleacher for one team. Drag it to where the team sits. Arrow keys nudge, Q and E turn it.</p>' +
+      '<label>Team<input id="m3Team" value="' + esc(s.label || '') + '"></label>' +
+      '<div class="dk-adjust"><label>Banner colour<input id="m3C1" type="color" value="' + esc(s.color || '#4f2c1d') + '"></label><label>Lettering<input id="m3C2" type="color" value="' + esc(s.color2 || '#ffffff') + '"></label></div>' +
+      '<label>Placement, in metres</label><div class="dk-adjust">' +
+      [['x', 'Left / right', s.x], ['z', 'Diving end / shallow end', s.z], ['deg', 'Turn, degrees', deg], ['w', 'Length', s.w], ['d', 'Depth', s.d || 2], ['rows', 'Rows', s.rows || 3]].map((f) => '<label>' + f[1] + '<input data-adj="' + f[0] + '" type="number" step="' + (f[0] === 'deg' ? 5 : f[0] === 'rows' ? 1 : 0.1) + '" value="' + (Math.round(f[2] * 100) / 100) + '"></label>').join('') + '</div>' +
+      '<div class="row" style="margin-top:auto"><button class="dk-btn" id="m3Done">Done</button><button class="dk-btn" id="m3Copy">Copy</button><button class="dk-btn danger" id="m3Del">Remove</button></div>';
+    return;
+  }
   const disp = displayOf(s);
   box.innerHTML = '<h3>Sign</h3>' + (disp && disp.own != null ? '<p><b>' + esc(disp.name) + '</b><br>' + esc(disp.size) + '. USA Diving owns ' + disp.own + '.' + (disp.skin ? '<br>' + esc(disp.skin) : '') + '</p>' : '') +
     '<label>Display type<select id="m3Type"><option value="">Keep as it is</option>' + DISPLAYS.map((d) => '<option value="' + d.key + '"' + (d.key === s.preset ? ' selected' : '') + '>' + esc(d.name) + '</option>').join('') + '</select></label>' +
@@ -454,7 +500,7 @@ function renderPanel() {
 }
 function renderAddSel() {
   const placed = {}; model().signs.forEach((x) => { if (x.preset) placed[x.preset] = (placed[x.preset] || 0) + 1; });
-  $('m3AddSel').innerHTML = '<option value="">Add a sign or display</option>' + DISPLAYS.map((d) => '<option value="' + d.key + '">' + D.esc(d.name) + ' (' + D.esc(d.size) + ')' + (d.own != null ? ': own ' + d.own + ', ' + (placed[d.key] || 0) + ' placed' : '') + '</option>').join('');
+  $('m3AddSel').innerHTML = '<option value="">Add a sign or display</option>' + DISPLAYS.map((d) => '<option value="' + d.key + '">' + D.esc(d.name) + ' (' + D.esc(d.size) + ')' + (d.own != null ? ': own ' + d.own + ', ' + (placed[d.key] || 0) + ' placed' : '') + '</option>').join('') + '<option value="team">Team seating block (deck bleacher)</option>';
 }
 const norm = (a) => { a = a % (2 * Math.PI); if (a > Math.PI) a -= 2 * Math.PI; if (a <= -Math.PI) a += 2 * Math.PI; return a; };
 function turn(deg, square) {
@@ -495,17 +541,18 @@ function wire() {
       if (!dragS.moved && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5) return;
       if (dragS.rot) { dragS.moved = true; dragS.s.ry = norm(dragS.ry0 + (e.clientX - down[0]) * 0.012); const gr = signs.children.filter((c) => c.userData.sid === dragS.s.id)[0]; if (gr) gr.rotation.y = dragS.s.ry; draw(); return; }
       if (!floorPt(e, dragS.s.y)) return; dragS.moved = true;
-      dragS.s.x = r2(Math.max(-22, Math.min(22, hit.x - grab.x))); dragS.s.z = r2(Math.max(-6, Math.min(42, hit.z - grab.z)));
+      const rm = ROOMS[roomKey]; dragS.s.x = r2(rm.clampX(hit.x - grab.x)); dragS.s.z = r2(rm.clampZ(hit.z - grab.z));
       const g = signs.children.filter((c) => c.userData.sid === dragS.s.id)[0]; if (g) g.position.set(dragS.s.x, dragS.s.y, dragS.s.z); draw(); return;
     }
     if (e.buttons) return; const id = pick(e); if (id !== hoverId) { hoverId = id; el.style.cursor = id ? (id === selId ? 'move' : 'pointer') : 'grab'; } });
-  $('m3Views').innerHTML = VIEWS.map((v, i) => '<button class="dk-btn small" data-view="' + i + '">' + v[0] + '</button>').join('');
   $('m3Views').addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (b) goView(+b.dataset.view); });
   $('m3Labels').addEventListener('change', buildSigns);
   $('m3AddSel').addEventListener('change', (e) => {
-    const key = e.target.value; if (!key) return; const d = DISPLAYS.filter((x) => x.key === key)[0];
-    const s = applyDisplay({ id: D.uid('m'), name: d.name, x: 0, y: 0, z: 37, ry: Math.PI, assetId: '' }, key); s.y = r2(s.h / 2);
-    model().signs.push(s); D.changed(); select(s.id); D.toast('Added at the near end of the pool. Drag it to where it goes.');
+    const key = e.target.value; if (!key) return; const d = DISPLAYS.filter((x) => x.key === key)[0] || {};
+    const at = ROOMS[roomKey].addAt;
+    const s = key === 'team' ? { id: D.uid('m'), name: 'Team seating', label: 'Team name', color: '#4f2c1d', color2: '#ffffff', kind: 'bleacher', w: 4.4, h: 1.25, d: 2.0, rows: 3, x: at.x, y: 0.625, z: at.z - 3, ry: at.ry, assetId: '' }
+      : applyDisplay({ id: D.uid('m'), name: d.name, x: at.x, y: 0, z: at.z, ry: at.ry, assetId: '' }, key); if (key !== 'team') s.y = r2(s.h / 2);
+    e.target.value = ''; model().signs.push(s); D.changed(); select(s.id); D.toast(ROOMS[roomKey].addNote + ' Drag it to where it goes.');
   });
   $('m3Export').addEventListener('click', async () => { const keep = selId; selId = null; await buildSigns(); room.userData.roof.visible = inside(); R.render(scene, cam); const a = document.createElement('a'); a.href = R.domElement.toDataURL('image/jpeg', 0.92); a.download = (D.venue().name || 'venue') + '-3d.jpg'; document.body.appendChild(a); a.click(); a.remove(); selId = keep; buildSigns(); });
   const P = $('m3Panel');
@@ -539,7 +586,9 @@ function wire() {
     else if (t.id === 'm3Sponsor' && a) a.sponsor = t.value;
     else if (t.id === 'm3Price' && a) a.price = String(t.value).trim() === '' ? '' : (parseFloat(t.value) || 0);
     else if (t.id === 'm3File') { setArt(s.id, t.files[0]); return; }
-    else if (t.dataset.adj) { const v = parseFloat(t.value); if (!isFinite(v)) return; const k = t.dataset.adj; if (k === 'deg') s.ry = v * Math.PI / 180; else s[k] = (k === 'w' || k === 'h') ? Math.max(0.2, v) : v; D.changed(); buildSigns(); return; }
+    else if (t.dataset.adj) { const v = parseFloat(t.value); if (!isFinite(v)) return; const k = t.dataset.adj; if (k === 'deg') s.ry = v * Math.PI / 180; else if (k === 'rows') { s.rows = Math.max(1, Math.min(8, Math.round(v))); s.h = r2(s.rows * 0.42); s.y = r2(s.h / 2); } else s[k] = (k === 'w' || k === 'h' || k === 'd') ? Math.max(0.2, v) : v; D.changed(); buildSigns(); return; }
+    else if (t.id === 'm3Team') { s.label = t.value; D.changed(); buildSigns(); renderPanel(); return; }
+    else if (t.id === 'm3C1' || t.id === 'm3C2') { s[t.id === 'm3C1' ? 'color' : 'color2'] = t.value; D.changed(); buildSigns(); return; }
     else return;
     D.changed(); renderPanel(); buildSigns();
   });
@@ -555,17 +604,16 @@ function build() {
   const pm = new THREE.PMREMGenerator(R); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; pm.dispose();
   cam = new THREE.PerspectiveCamera(40, 1.6, 0.2, 400);
   scene.add(new THREE.HemisphereLight(0xffffff, 0xd5dbe6, 0.55));
-  const sun = new THREE.DirectionalLight(0xffffff, 1.0); sun.position.set(-10, 34, 24); sun.target.position.set(0, 0, 14); sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096);
+  sun = new THREE.DirectionalLight(0xffffff, 1.0); sun.position.set(-10, 34, 24); sun.target.position.set(0, 0, 14); sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096);
   Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 34, bottom: -34, near: 1, far: 90 }); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03; scene.add(sun); scene.add(sun.target);
   const fill = new THREE.DirectionalLight(0xffffff, 0.75); fill.position.set(6, 18, -4); fill.target.position.set(0, 4, 42); scene.add(fill); scene.add(fill.target);
-  buildRoom();
   controls = new OrbitControls(cam, R.domElement); controls.maxPolarAngle = Math.PI / 2 - 0.02; controls.minDistance = 3; controls.maxDistance = 110; controls.addEventListener('change', draw);
-  wire(); built = true; return true;
+  wire(); setRoom(); built = true; return true;
 }
 
 window.DECKSIDE3D = {
   selected() { return signById(selId); },
-  show() { visible = true; if (!built && !build()) return; resize(); renderAddSel(); if (!this._viewed) { goView(0); this._viewed = true; } if (selId && !signById(selId)) selId = null; renderPanel(); buildSigns(); },
+  show() { visible = true; if (!built && !build()) return; if (setRoom()) this._viewed = false; resize(); renderAddSel(); if (!this._viewed) { goView(0); this._viewed = true; } if (selId && !signById(selId)) selId = null; renderPanel(); buildSigns(); },
   hide() { visible = false; },
   drop(e, file) { const id = e.target === (R && R.domElement) ? pick(e) : (e.target.closest && e.target.closest('#m3Drop') ? selId : null); if (id) setArt(id, file); else D.toast('Drop the picture onto a sign in the model.'); },
   paste(file) { if (selId) setArt(selId, file); else D.toast('Click a sign first, then paste.'); },

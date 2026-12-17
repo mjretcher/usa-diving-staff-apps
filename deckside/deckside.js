@@ -90,6 +90,42 @@
     return d;
   }
 
+  // The 2027 MAC Swimming & Diving Championships at BGSU's Cooper Pool (Feb 24-27, 2027) join the
+  // shared document once, with their own venue, a BGSU-coloured page and the Cooper Pool 3D room.
+  // If someone deletes the event later it is not put back.
+  function ensureMac() {
+    if (doc.seeded && doc.seeded.mac2027) return false;
+    doc.seeded = doc.seeded || {}; doc.seeded.mac2027 = 1;
+    if (doc.venues.some(function (v) { return v.room === 'bgsu'; })) return true;
+    function a(name, area, tier, qty, status, notes) { return { id: uid('a'), name: name, area: area, tier: tier, qty: qty, status: status, sponsor: '', price: '', notes: notes || '' }; }
+    var assets = [
+      a('Platform front, 7.5m', 'Diving end', 'Prominent', 1, 'Open', 'On camera behind every platform dive'),
+      a('Platform front, 5m', 'Diving end', 'Prominent', 1, 'Open', ''),
+      a('Tower base banner', 'Diving end', 'Prominent', 1, 'Open', ''),
+      a('Backdrop behind 3m springboards', 'Diving end', 'Prominent', 1, 'Open', ''),
+      a('Backdrop behind 1m springboards', 'Diving end', 'Prominent', 1, 'Open', ''),
+      a('Balcony rail banner 1', 'Balcony', 'Standard', 1, 'Open', 'Faces the team deck and the stream camera'),
+      a('Balcony rail banner 2', 'Balcony', 'Standard', 1, 'Open', ''),
+      a('Balcony rail banner 3', 'Balcony', 'Standard', 1, 'Open', '')
+    ];
+    for (var i = 1; i <= 8; i++) assets.push(a('Deck frame sign ' + i, 'Pool deck, balcony side', 'Programmatic', 1, 'Open', ''));
+    assets.push(a('Scoring table front', 'Scoring table', 'Programmatic', 1, 'Open', ''));
+    assets.push(a('Athlete walk-out arch', 'Shallow-end deck', 'Prominent', 1, 'Open', 'Intros: teams walk out here'));
+    assets.push(a('Awards ceremony', 'Awards', 'Prominent', 1, 'Open', 'PA mentions and ceremony visibility'));
+    assets.push(a('Awards backdrop', 'Awards', 'Prominent', 1, 'Open', 'Behind the podium in every medal photo'));
+    ['1st place', '2nd place', '3rd place'].forEach(function (p) { assets.push(a('Podium front, ' + p, 'Awards', 'Prominent', 1, 'Open', 'Size is a placeholder until the podium is measured')); });
+    assets.push(a('Heat sheet and meet program ad', 'Print', 'Standard', 1, 'Open', ''));
+    assets.push(a('Hospitality room', 'Hospitality', 'Standard', 1, 'Open', 'Coaches and officials'));
+    assets.push(a('Scoreboard logos', 'Shallow-end wall', 'Marquee', 1, 'Facility', 'Facility controls scoreboard sponsors'));
+    var tiers = [{ name: 'Marquee', low: 2500, high: 5000 }, { name: 'Prominent', low: 750, high: 1500 }, { name: 'Standard', low: 400, high: 800 }, { name: 'Programmatic', low: 150, high: 400 }];
+    var v = { id: uid('v'), name: 'Cooper Pool, BGSU', city: 'Bowling Green, OH', photos: [], room: 'bgsu', theme: 'bgsu' };
+    doc.venues.push(v);
+    doc.events.push({ id: uid('e'), name: '2027 MAC Swimming & Diving Championships', dates: 'Feb 24-27, 2027', venueId: v.id,
+      tiers: tiers, assets: assets, zoneCreative: {}, broadcast: { share: 0, inShowSec: 0, ceremonySec: 0, unitPrice: 0, shows: [], slots: [] } });
+    return true;
+  }
+  function applyTheme() { document.body.classList.toggle('dk-theme-bgsu', venue().theme === 'bgsu'); }
+
   function ev() { return doc.events.filter(function (e) { return e.id === doc.activeEventId; })[0] || doc.events[0]; }
   function venue() { var e = ev(); return doc.venues.filter(function (v) { return v.id === e.venueId; })[0] || doc.venues[0]; }
   function photo() { var v = venue(); return v.photos.filter(function (p) { return p.id === ui.photoId; })[0] || null; }
@@ -786,7 +822,7 @@
     if (window.DECKSIDE3D) { if (t === 'model') window.DECKSIDE3D.show(); else window.DECKSIDE3D.hide(); }
     if (t === 'photos') { renderPhotoList().then(function () { renderZonePanel(); draw(); }); }
   }
-  function renderAll() { renderEventSel(); renderKpis(); showTab(ui.tab); }
+  function renderAll() { applyTheme(); renderEventSel(); renderKpis(); showTab(ui.tab); }
 
   function wire() {
     $('tabs').addEventListener('click', function (e) { var b = e.target.closest('[data-tab]'); if (b) showTab(b.dataset.tab); });
@@ -958,6 +994,7 @@
     await idbOpen();
     await loadDoc();
     ensureLibrary();
+    if (ensureMac()) { saveLocal(); schedulePush(); }
     hist.last = JSON.stringify(doc);
     syncFiles();
     wire();
