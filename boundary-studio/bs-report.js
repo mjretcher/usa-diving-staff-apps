@@ -1331,7 +1331,10 @@ function openLive(){
    link back to the site. What is on screen is what is in the file. */
 /* The map on the page as a PNG or JPEG: drawn from the SVG at 3000 px wide
    on white, with the page title above and, for the whole-level map, a key of
-   every area (badge, colour, name) below. */
+   every area (badge, colour, name) below. The page's subtitle line (count,
+   pathway, map name, season) stays off the image: Mike puts these straight
+   on the public website and wants them clean (Dec 2026). It is still kept
+   in the file name so downloads can be told apart. */
 function mapImage(root, type, btn){
   const src = root.querySelector('svg.bsr-map') || root.querySelector('svg.bsr-mini.big');
   if (!src) return;
@@ -1356,7 +1359,7 @@ function mapImage(root, type, btn){
   const rows = []; let row = [], rw = 0;
   items.forEach(it => { if (row.length && rw + it.w > mapW){ rows.push(row); row = []; rw = 0; } row.push(it); rw += it.w; });
   if (row.length) rows.push(row);
-  const top = pad + 70 + (subtitle ? 60 : 0) + 40, keyH = rows.length ? 40 + rows.length * 70 : 0;
+  const top = pad + 70 + 40, keyH = rows.length ? 40 + rows.length * 70 : 0;
   const H = top + mapH + keyH + pad;
   const light = hex => { const m = /^#?([\da-f]{6})$/i.exec(String(hex).trim()); if (!m) return false;
     const v = parseInt(m[1], 16); return (0.299 * (v >> 16) + 0.587 * ((v >> 8) & 255) + 0.114 * (v & 255)) > 170; };
@@ -1369,7 +1372,6 @@ function mapImage(root, type, btn){
     g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
     g.fillStyle = '#171f69'; g.textBaseline = 'alphabetic';
     g.font = '700 64px Inter, Arial, Helvetica, sans-serif'; g.fillText(title, pad, pad + 60);
-    if (subtitle){ g.fillStyle = '#475569'; g.font = '400 38px Inter, Arial, Helvetica, sans-serif'; g.fillText(subtitle, pad, pad + 125); }
     g.font = '600 34px Inter, Arial, Helvetica, sans-serif'; g.fillStyle = '#475569'; g.textAlign = 'right';
     g.fillText('USA Diving', W - pad, pad + 60); g.textAlign = 'left';
     g.drawImage(img, pad, top, mapW, mapH);
