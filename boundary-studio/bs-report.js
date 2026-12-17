@@ -1330,11 +1330,12 @@ function openLive(){
 /* One file holding this page and nothing else: no scripts, no data files, no
    link back to the site. What is on screen is what is in the file. */
 /* The map on the page as a PNG or JPEG: drawn from the SVG at 3000 px wide
-   on white, with the page title above and, for the whole-level map, a key of
+   on white, with only the page title above and, for the whole-level map, a key of
    every area (badge, colour, name) below. The page's subtitle line (count,
    pathway, map name, season) stays off the image: Mike puts these straight
    on the public website and wants them clean (Dec 2026). It is still kept
-   in the file name so downloads can be told apart. */
+   in the file name so downloads can be told apart. No "USA Diving" mark
+   either (Mike, same day). */
 function mapImage(root, type, btn){
   const src = root.querySelector('svg.bsr-map') || root.querySelector('svg.bsr-mini.big');
   if (!src) return;
@@ -1372,8 +1373,6 @@ function mapImage(root, type, btn){
     g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
     g.fillStyle = '#171f69'; g.textBaseline = 'alphabetic';
     g.font = '700 64px Inter, Arial, Helvetica, sans-serif'; g.fillText(title, pad, pad + 60);
-    g.font = '600 34px Inter, Arial, Helvetica, sans-serif'; g.fillStyle = '#475569'; g.textAlign = 'right';
-    g.fillText('USA Diving', W - pad, pad + 60); g.textAlign = 'left';
     g.drawImage(img, pad, top, mapW, mapH);
     let y = top + mapH + 40;
     rows.forEach(r => { let x = pad;
