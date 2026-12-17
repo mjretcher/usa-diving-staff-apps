@@ -58,6 +58,7 @@ const VIEWS_RAW = [
   ['Awards end', [0, 4.6, 33], [0, 3.2, 54]],
   ['Podium', [0, 2.3, 43.2], [0, 1.5, 54]],
   ['Walk-out', [7.5, 2.4, 43], [15.8, 1.3, 51.6]],
+  ['Main entrance', [2, 6, 20], [22.5, 5.5, 3]],
   ['From above', [1.5, 100, 20.6], [1.5, 0, 20.5]]
 ];
 export const VIEWS = VIEWS_RAW.map((v) => [v[0], [MX * v[1][0], v[1][1], v[1][2]], [MX * v[2][0], v[2][1], v[2][2]]]);
@@ -229,11 +230,24 @@ export function buildRoom(THREE, scene, canvasTex) {
   box(XB - bx + 0.2, 0.35, L + 2, (bx + XB) / 2, 3.25, L / 2, M(0xe9e9e6), true);
   box(0.12, 0.12, L + 2, bx + 0.06, 4.45, L / 2, rail, false); for (let z = -1; z <= L + 1; z += 1.6) box(0.05, 1.0, 0.05, bx + 0.06, 3.95, z, rail, false);
   plane(L + 2, 0.36, bx - 0.01, 3.24, L / 2, 0, -Math.PI / 2, orange);
-  for (let z = 2; z < L; z += 8) box(0.45, 3.1, 0.45, XB - 0.3, 1.55, z, M(0xdedfdc));
-  plane(L, 3.1, XB, 1.55, L / 2, 0, -Math.PI / 2, cream(L / 2, 1.6));
+  // columns along the balcony front, numbered on the pool side (from the 2024 platform-redo photo)
+  for (let i = 0; i < 7; i++) { const z = 2 + i * 7.6; box(0.45, 3.1, 0.45, bx - 0.25, 1.55, z, M(0xf1f0eb));
+    plane(0.3, 0.3, bx - 0.48, 2.7, z, 0, -Math.PI / 2, pic(64, 64, (c) => { c.fillStyle = '#ffffff'; c.beginPath(); c.arc(32, 32, 30, 0, 7); c.fill(); c.strokeStyle = '#c8202f'; c.lineWidth = 5; c.stroke(); c.fillStyle = '#c8202f'; c.textAlign = 'center'; c.font = '700 34px Arial'; c.fillText(String(i + 1), 32, 44); })); }
+  // painted white wall under the balcony, out to the scoreboard-end corner
+  plane(Z1 - 0.5, 3.1, XB, 1.55, (Z1 - 0.5) / 2, 0, -Math.PI / 2, M(0xf0efea, { roughness: 0.9 }));
+  // entrance corner by the tunnel (scoreboard end, under the balcony): glass door, a door with orange posters, roll-up door, exit sign
+  { const fr = M(0x2a2a2a), gl = M(0x22313f, { roughness: 0.15, metalness: 0.3 });
+    box(0.06, 2.3, 1.3, XB - 0.03, 1.15, 47.6, fr, false); box(0.07, 2.1, 1.1, XB - 0.04, 1.1, 47.6, gl, false);
+    box(0.06, 2.3, 1.6, XB - 0.03, 1.15, 49.6, M(0x3b2a22), false);
+    plane(0.6, 0.8, XB - 0.08, 1.4, 49.25, 0, -Math.PI / 2, M(0xf26a24)); plane(0.6, 0.8, XB - 0.08, 1.4, 49.95, 0, -Math.PI / 2, M(0xe9d9b8));
+    plane(0.45, 0.2, XB - 0.06, 2.55, 47.6, 0, -Math.PI / 2, pic(90, 40, (c, w, h) => { c.fillStyle = '#b3121b'; c.fillRect(0, 0, w, h); c.fillStyle = '#fff'; c.textAlign = 'center'; c.font = '700 26px Arial'; c.fillText('EXIT', w / 2, 30); }, { emissiveIntensity: 0.6 }));
+    plane(2.8, 2.6, XB - 0.05, 1.3, 52.4, 0, -Math.PI / 2, pic(128, 128, (c, w, h) => { c.fillStyle = '#7d8086'; c.fillRect(0, 0, w, h); c.fillStyle = 'rgba(0,0,0,0.22)'; for (let y = 4; y < h; y += 8) c.fillRect(0, y, w, 2); })); }
   const rows = 6, rw = (X1 - XB) / rows;
   for (let i = 0; i < rows; i++) { const top = 3.42 + (i + 1) * 0.42; box(rw, top - 3.42, L - 1, XB + (i + 0.5) * rw, 3.42 + (top - 3.42) / 2, L / 2, M(0xb9bcc0)); box(rw * 0.55, 0.06, L - 1.4, XB + (i + 0.62) * rw, top + 0.03, L / 2, M(0xe9e2d3), false); }
   plane(Z1 - ZR, H, X1, H / 2, (ZR + Z1) / 2, 0, -Math.PI / 2, cream((Z1 - ZR) / 2, H / 2));
+  // main spectator entrance: doors at the top of the balcony stands, toward the stands end
+  { const top = 3.42 + rows * 0.42; box(0.08, 2.4, 2.4, X1 - 0.04, top + 1.2, 3.2, M(0x2a2a2a), false); box(0.09, 2.2, 1.0, X1 - 0.05, top + 1.1, 2.65, M(0x3b2a22), false); box(0.09, 2.2, 1.0, X1 - 0.05, top + 1.1, 3.75, M(0x3b2a22), false);
+    plane(2.6, 0.36, X1 - 0.07, top + 2.7, 3.2, 0, -Math.PI / 2, pic(512, 64, (c, cw) => { c.fillStyle = '#26140b'; c.fillRect(0, 0, cw, 64); c.fillStyle = '#ffffff'; c.textAlign = 'center'; c.font = '800 40px "Barlow Condensed", Arial'; c.fillText('MAIN ENTRANCE', cw / 2, 46); })); }
   for (let i = 0; i < 8; i++) plane(2.2, 1.1, X1 - 0.03, 7.9, 4 + i * 6, 0, -Math.PI / 2, B(0x9fb7c8));
   const rec = pic(128, 320, (c, w, h) => { c.fillStyle = '#e65a1c'; c.fillRect(0, 0, w, h); c.fillStyle = '#3a2216'; c.fillRect(6, 34, w - 12, h - 40); c.fillStyle = 'rgba(255,255,255,0.8)'; for (let i = 0; i < 22; i++) c.fillRect(14, 44 + i * 12, w - 28, 3); c.fillStyle = '#fff'; c.font = '700 15px Arial'; c.textAlign = 'center'; c.fillText('RECORDS', w / 2, 22); });
   plane(1.6, 4.0, X1 - 0.04, 9.6, 30, 0, -Math.PI / 2, rec);
