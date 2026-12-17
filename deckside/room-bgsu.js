@@ -237,12 +237,19 @@ export function buildRoom(THREE, scene, canvasTex) {
   const bx = HW + 3.4;
   box(XB - bx + 0.2, 0.35, L + 2, (bx + XB) / 2, 3.25, L / 2, M(0xe9e9e6), true);
   box(0.12, 0.12, L + 2, bx + 0.06, 4.45, L / 2, rail, false); for (let z = -1; z <= L + 1; z += 1.6) box(0.05, 1.0, 0.05, bx + 0.06, 3.95, z, rail, false);
-  plane(L + 2, 0.36, bx - 0.01, 3.24, L / 2, 0, -Math.PI / 2, orange);
-  // columns along the balcony front, numbered on the pool side (from the 2024 platform-redo photo)
-  for (let i = 0; i < 7; i++) { const z = 2 + i * 7.6; box(0.45, 3.1, 0.45, bx - 0.25, 1.55, z, M(0xf1f0eb));
-    plane(0.3, 0.3, bx - 0.48, 2.7, z, 0, -Math.PI / 2, pic(64, 64, (c) => { c.fillStyle = '#ffffff'; c.beginPath(); c.arc(32, 32, 30, 0, 7); c.fill(); c.strokeStyle = '#c8202f'; c.lineWidth = 5; c.stroke(); c.fillStyle = '#c8202f'; c.textAlign = 'center'; c.font = '700 34px Arial'; c.fillText(String(i + 1), 32, 44); })); }
+  plane(L + 2, 0.36, bx - 0.01, 3.24, L / 2, 0, -Math.PI / 2, M(0xf4f3ee, { roughness: 0.8 }));   // white balcony face
+  // no columns under the balcony: numbered circles run along the white balcony face instead (Mike's photos)
+  for (let i = 0; i < 8; i++) plane(0.3, 0.3, bx - 0.03, 3.24, 2 + i * 6.6, 0, -Math.PI / 2, pic(64, 64, (c) => { c.fillStyle = '#ffffff'; c.beginPath(); c.arc(32, 32, 30, 0, 7); c.fill(); c.strokeStyle = '#f2661c'; c.lineWidth = 5; c.stroke(); c.fillStyle = '#f2661c'; c.textAlign = 'center'; c.font = '700 34px Arial'; c.fillText(String(i + 1), 32, 44); }));
+  // near the stage end (about lanes 6-7): a garage door, then the "dead zone" recess with two double doors back to storage
+  { const roll = pic(128, 128, (c, w, h) => { c.fillStyle = '#7d8086'; c.fillRect(0, 0, w, h); c.fillStyle = 'rgba(0,0,0,0.22)'; for (let y = 4; y < h; y += 8) c.fillRect(0, y, w, 2); });
+    box(0.08, 2.75, 3.2, XB - 0.04, 1.37, 9.6, M(0x24365f), false); plane(3.0, 2.6, XB - 0.09, 1.3, 9.6, 0, -Math.PI / 2, roll);
+    const z0 = 12.2, z1 = 19.4, rd = 1.6, wall = M(0xe6e4dd, { roughness: 0.9 }), dd = M(0x6b5a4a, { roughness: 0.6 });
+    box(rd, 0.02, z1 - z0, XB + rd / 2, 0.01, (z0 + z1) / 2, M(0xb9b6ae), false);
+    box(0.06, 3.1, z1 - z0, XB + rd, 1.55, (z0 + z1) / 2, wall, false);
+    box(rd, 3.1, 0.06, XB + rd / 2, 1.55, z0, wall, false); box(rd, 3.1, 0.06, XB + rd / 2, 1.55, z1, wall, false);
+    [14.3, 17.3].forEach((z) => { [-0.47, 0.47].forEach((d) => box(0.05, 2.15, 0.9, XB + rd - 0.04, 1.075, z + d, dd, false)); box(0.06, 0.08, 2.0, XB + rd - 0.05, 2.19, z, M(0x2a2a2a), false); }); }
   // painted white wall under the balcony, out to the scoreboard-end corner
-  plane(Z1 - 0.5, 3.1, XB, 1.55, (Z1 - 0.5) / 2, 0, -Math.PI / 2, M(0xf0efea, { roughness: 0.9 }));
+  { const wm = M(0xf0efea, { roughness: 0.9 }); plane(12.2, 3.1, XB, 1.55, 6.1, 0, -Math.PI / 2, wm); plane(Z1 - 0.5 - 19.4, 3.1, XB, 1.55, (19.4 + Z1 - 0.5) / 2, 0, -Math.PI / 2, wm); }
   // entrance corner by the tunnel (scoreboard end, under the balcony): glass door, a door with orange posters, roll-up door, exit sign
   { const fr = M(0x2a2a2a), gl = M(0x22313f, { roughness: 0.15, metalness: 0.3 });
     box(0.06, 2.3, 1.3, XB - 0.03, 1.15, 47.6, fr, false); box(0.07, 2.1, 1.1, XB - 0.04, 1.1, 47.6, gl, false);
